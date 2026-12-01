@@ -17,6 +17,15 @@ __pycache__/
 .venv/
 venv/
 
+# Next.js / Vercel / TypeScript
+.next/
+out/
+.vercel
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+*.pem
+
 # Env & secrets
 .env
 .env.*
