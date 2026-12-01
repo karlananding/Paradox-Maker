@@ -91,6 +91,10 @@ export default function TermsPage() {
             or similar to existing works, and are provided for exploration only. References to existing paradoxes,
             laws, or search results are informational and are not verified claims.
           </p>
+          <p>
+            Do not submit confidential, proprietary, or personally identifiable information into the Service, as user
+            inputs are processed via third-party AI APIs.
+          </p>
         </Section>
 
         <Section n={6} title="Disclaimer and Limitation of Liability">
@@ -106,6 +110,15 @@ export default function TermsPage() {
             Gunu Kim may suspend or terminate access to the Service at any time for violations of these Terms. These
             Terms may be updated from time to time, and the &ldquo;Last Updated&rdquo; date above will reflect the latest
             version. Continued use of the Service after changes means you accept the updated Terms.
+          </p>
+        </Section>
+
+        <Section n={8} title="Governing Law">
+          <p>
+            These Terms are governed by and construed in accordance with the laws of the State of New Jersey, United
+            States, without regard to its conflict of law principles. Any disputes arising under or in connection with
+            these Terms shall be subject to the exclusive jurisdiction of the state and federal courts located in New
+            Jersey.
           </p>
         </Section>
       </article>

@@ -75,7 +75,7 @@ No request passes `temperature`, `topP`, or `topK`.
 
 ## Protection and fair use
 
-- **Ownership.** Every page has a footer reading "© 2026 Gunu Kim. All Rights Reserved." with a link to the [Terms of Service](src/app/terms/page.tsx) at `/terms`. The terms cover IP ownership, a ban on scraping, reverse engineering, prompt extraction and AI training, and a personal, educational and portfolio-evaluation license.
+- **Ownership.** Every page has a footer reading "© 2026 Paradox Maker by Gunu Kim. All rights reserved.", with a link to the [Terms of Service](src/app/terms/page.tsx) at `/terms` and a note that AI outputs are for brainstorming only. The terms cover IP ownership, a ban on scraping, reverse engineering, prompt extraction and AI training, a personal, educational and portfolio-evaluation license, a warning not to submit confidential or personal data, and New Jersey governing law.
 - **AI crawlers.** [`public/robots.txt`](public/robots.txt) disallows GPTBot, ClaudeBot, anthropic-ai, Google-Extended, CCBot, Bytespider, Omgilibot, and FacebookBot. All other agents may crawl pages but not `/api/`. Compliance with robots.txt is voluntary for crawlers.
 - **Rate limits** ([`src/lib/rate-limit.ts`](src/lib/rate-limit.ts)), per IP:
 
