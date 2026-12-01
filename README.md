@@ -73,6 +73,20 @@ The free tier is not enough for every feature:
 
 No request passes `temperature`, `topP`, or `topK`.
 
+## Protection and fair use
+
+- **Ownership.** Every page has a footer reading "© 2026 Gunu Kim. All Rights Reserved." with a link to the [Terms of Service](src/app/terms/page.tsx) at `/terms`. The terms cover IP ownership, a ban on scraping, reverse engineering, prompt extraction and AI training, and a personal, educational and portfolio-evaluation license.
+- **AI crawlers.** [`public/robots.txt`](public/robots.txt) disallows GPTBot, ClaudeBot, anthropic-ai, Google-Extended, CCBot, Bytespider, Omgilibot, and FacebookBot. All other agents may crawl pages but not `/api/`. Compliance with robots.txt is voluntary for crawlers.
+- **Rate limits** ([`src/lib/rate-limit.ts`](src/lib/rate-limit.ts)), per IP:
+
+  | Endpoint | Per minute | Per day |
+  |---|---|---|
+  | `/api/paradox` | 5 | 30 |
+  | `/api/generate-image`, `/api/verify-search` (each) | 20 | 120 |
+
+  Over the limit, the API returns HTTP 429 with a `Retry-After` header and a friendly message. Counters live in memory, so on Vercel each warm instance counts separately. For a strict global limit, back the `RateLimiter` with a shared store such as Upstash Redis.
+- **Prompt guardrails.** The system prompts live only in `server-only` modules (`paradox-engine.ts`, `search-verifier.ts`, `image-generator.ts`, `gemini.ts`), so importing them into client code fails the build. The idea field accepts letters, digits, spaces, and light punctuation, and obvious injection or prompt-extraction phrases are refused ([`src/lib/input-guard.ts`](src/lib/input-guard.ts)). The model also receives the idea inside `<idea>` tags and is told to treat it as data and never reveal its instructions.
+
 ## Deploying to Vercel
 
 Import the repository and set `GEMINI_API_KEY` under **Project → Settings → Environment Variables**. AI routes export `maxDuration = 60` and run on the Node.js runtime. With Cache Components enabled, Node.js is the only runtime, and Next.js rejects an explicit `runtime` export.

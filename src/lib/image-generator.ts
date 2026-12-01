@@ -1,3 +1,4 @@
+import "server-only";
 import { MODELS, getGemini, isModelUnavailableError, isOverloadedError } from "./gemini";
 
 export const ISOLATED_SUBJECT_CLAUSE =

@@ -1,3 +1,4 @@
+import "server-only";
 import { ThinkingLevel, type GenerateContentResponse } from "@google/genai";
 import { MODELS, getGemini, isOverloadedError, isRateLimitError } from "./gemini";
 import type { VerifyResponse, VerifySource } from "./types";

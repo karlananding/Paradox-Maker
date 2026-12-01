@@ -164,13 +164,13 @@ export function ParadoxMaker() {
         )}
       </form>
 
-      {!result && !loading && <ExamplesShowcase />}
-
       {error && (
-        <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800">
+        <p role="alert" className="-mt-6 rounded-2xl border border-red-200 bg-red-50 px-5 py-4 text-sm text-red-800">
           {error}
         </p>
       )}
+
+      {!result && !loading && <ExamplesShowcase />}
 
       {loading && (
         <div className="grid gap-6 md:grid-cols-3" aria-hidden>
