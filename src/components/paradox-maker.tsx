@@ -2,6 +2,7 @@
 
 import { ArrowRight, Loader2 } from "lucide-react";
 import { useRef, useState } from "react";
+import { MAX_IDEA_LENGTH } from "@/lib/input-guard";
 import type { ImageResponse, Paradox, ParadoxResponse, VerifyResponse } from "@/lib/types";
 import { CreativitySlider } from "./creativity-slider";
 import { ExamplesShowcase } from "./examples-showcase";
@@ -120,15 +121,23 @@ export function ParadoxMaker() {
 
       <form onSubmit={run} className="flex flex-col gap-6 rounded-3xl border border-stone-200 bg-white p-6 sm:p-8">
         <div className="flex flex-col gap-2">
-          <label htmlFor="idea" className="text-xs font-medium uppercase tracking-[0.14em] text-stone-500">
-            #Your Idea
-          </label>
+          <div className="flex items-baseline justify-between">
+            <label htmlFor="idea" className="text-xs font-medium uppercase tracking-[0.14em] text-stone-500">
+              #Your Idea
+            </label>
+            <span
+              data-testid="idea-counter"
+              className={`text-[11px] tabular-nums ${idea.length >= MAX_IDEA_LENGTH ? "text-amber-700" : "text-stone-400"}`}
+            >
+              {idea.length}/{MAX_IDEA_LENGTH}
+            </span>
+          </div>
           <input
             id="idea"
             value={idea}
             onChange={(e) => setIdea(e.target.value)}
             placeholder="#Your Idea — e.g. Computing, Butterfly Effect, Stoicism…"
-            maxLength={80}
+            maxLength={MAX_IDEA_LENGTH}
             autoComplete="off"
             className="w-full border-b-2 border-stone-200 bg-transparent pb-2 font-serif text-3xl text-stone-900 outline-none transition-colors placeholder:text-stone-300 focus:border-stone-900 sm:text-4xl"
           />

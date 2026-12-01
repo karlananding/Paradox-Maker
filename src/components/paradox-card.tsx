@@ -1,6 +1,8 @@
 "use client";
 
-import { BookOpen, ExternalLink, GitCompareArrows, Link2, Loader2, Sparkles } from "lucide-react";
+import { BookOpen, Check, Copy, ExternalLink, GitCompareArrows, Link2, Loader2, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { copyText, formatParadoxForClipboard } from "@/lib/format-copy";
 import type { MatchStatus, Paradox, VerifyResponse } from "@/lib/types";
 
 export type AsyncState<T> =
@@ -62,8 +64,46 @@ export function ParadoxCard({ index, blank, paradox, image, search }: Props) {
         )}
 
         <SearchBlock search={search} />
+
+        <CopyButton getText={() => formatParadoxForClipboard(blank, paradox, search)} />
       </div>
     </article>
+  );
+}
+
+function CopyButton({ getText }: { getText: () => string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const onClick = async () => {
+    try {
+      await copyText(getText());
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), 2000);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      data-testid="copy-idea"
+      aria-live="polite"
+      className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+        state === "copied"
+          ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+          : state === "failed"
+            ? "border-red-200 bg-red-50 text-red-700"
+            : "border-stone-200 text-stone-600 hover:border-stone-900 hover:text-stone-900"
+      }`}
+    >
+      {state === "copied" ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+      {state === "copied" ? "Copied!" : state === "failed" ? "Copy failed" : "Copy Idea"}
+    </button>
   );
 }
 

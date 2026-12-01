@@ -1,7 +1,7 @@
-import { errorResponse, readJson, str } from "@/lib/api-errors";
-import { validateIdea } from "@/lib/input-guard";
+import { errorResponse, readJson } from "@/lib/api-errors";
+import { MAX_IDEA_LENGTH, validateIdea } from "@/lib/input-guard";
 import { clampCreativity, generateParadoxes } from "@/lib/paradox-engine";
-import { generationLimiter, rateLimitResponse } from "@/lib/rate-limit";
+import { generationLimiter, globalCapResponse, rateLimitResponse } from "@/lib/rate-limit";
 import type { ParadoxResponse } from "@/lib/types";
 
 // Node.js runtime: the only runtime with Cache Components on (a `runtime` export is rejected at build).
@@ -13,13 +13,24 @@ export async function POST(request: Request) {
   if (limited) return limited;
 
   const body = await readJson(request);
-  const blank = str(body?.blank, 80);
-  if (!blank) {
-    return Response.json({ error: "Enter your idea: a technology, theory, industry, etc. (1–80 characters)." }, { status: 400 });
+  const raw = typeof body?.blank === "string" ? body.blank.trim() : "";
+  if (!raw) {
+    return Response.json({ error: "Enter your idea: a technology, theory, industry, etc." }, { status: 400 });
   }
+  if (raw.length > MAX_IDEA_LENGTH) {
+    return Response.json(
+      { error: `Your idea must be ${MAX_IDEA_LENGTH} characters or fewer (got ${raw.length}).` },
+      { status: 400 },
+    );
+  }
+  const blank = raw;
   const invalid = validateIdea(blank);
   if (invalid) return Response.json({ error: invalid }, { status: 400 });
   const creativity = clampCreativity(Number(body?.creativity ?? 0));
+
+  // App-wide daily cap, counted only for valid requests that will call the model.
+  const capped = globalCapResponse();
+  if (capped) return capped;
 
   try {
     const { tier, paradoxes } = await generateParadoxes(blank, creativity);

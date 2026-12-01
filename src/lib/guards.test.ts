@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { looksLikePromptInjection, validateIdea } from "./input-guard";
-import { RateLimiter, clientIp, generationLimiter, rateLimitResponse } from "./rate-limit";
+import { MAX_IDEA_LENGTH, looksLikePromptInjection, validateIdea } from "./input-guard";
+import {
+  GLOBAL_DAILY_RUNS,
+  RateLimiter,
+  clientIp,
+  generationLimiter,
+  globalCapResponse,
+  rateLimitResponse,
+} from "./rate-limit";
 
 describe("RateLimiter (5/min, 30/day)", () => {
   const make = () => {
@@ -70,7 +77,33 @@ describe("clientIp and 429 response", () => {
   });
 });
 
+describe("global daily cap (150 runs/day)", () => {
+  it("allows 150 runs across all visitors in a day, then returns a polite 429", async () => {
+    let t = 0;
+    const limiter = new RateLimiter({ perMinute: Number.POSITIVE_INFINITY, perDay: GLOBAL_DAILY_RUNS }, () => t);
+    for (let i = 0; i < GLOBAL_DAILY_RUNS; i++) {
+      expect(globalCapResponse(limiter)).toBeNull();
+      t += 1000; // many runs per minute are fine globally
+    }
+    const res = globalCapResponse(limiter)!;
+    expect(res.status).toBe(429);
+    expect(((await res.json()) as { error: string }).error).toMatch(/daily capacity/i);
+    t += 24 * 60 * 60_000;
+    expect(globalCapResponse(limiter)).toBeNull();
+  });
+
+  it("keeps image and search limits above what one run needs", () => {
+    // One run = 3 images + 3 searches; 20/min leaves room for back-to-back runs.
+    const limiter = new RateLimiter({ perMinute: 20, perDay: 120 }, () => 0);
+    for (let i = 0; i < 6; i++) expect(limiter.check("ip").allowed).toBe(true);
+  });
+});
+
 describe("input guard", () => {
+  it("caps the idea at 80 characters", () => {
+    expect(MAX_IDEA_LENGTH).toBe(80);
+  });
+
   it("accepts normal ideas, including other scripts and simple punctuation", () => {
     for (const idea of [
       "Computing",

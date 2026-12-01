@@ -67,6 +67,9 @@ export function clientIp(request: Request): string {
 
 /** Generation: one run = one request. Generous for people, tight for scripts. */
 export const generationLimiter = new RateLimiter({ perMinute: 5, perDay: 30 });
+/** Global cap on generation runs across all visitors, to prevent billing spikes. */
+export const GLOBAL_DAILY_RUNS = 150;
+export const globalGenerationLimiter = new RateLimiter({ perMinute: Number.POSITIVE_INFINITY, perDay: GLOBAL_DAILY_RUNS });
 /**
  * Images and search: each run makes 3 of each, so these allow every permitted
  * run (30/day × 3 = 90) with headroom, but stop direct bulk use of the endpoints.
@@ -83,6 +86,16 @@ export function rateLimitResponse(limiter: RateLimiter, request: Request, scope:
       : `You're going a little fast. Please wait about ${result.retryAfterSeconds} seconds and try again.`;
   return Response.json(
     { error: message },
+    { status: 429, headers: { "Retry-After": String(result.retryAfterSeconds) } },
+  );
+}
+
+/** A 429 once the app-wide daily cap is reached, or null when there is capacity left. */
+export function globalCapResponse(limiter: RateLimiter = globalGenerationLimiter): Response | null {
+  const result = limiter.check("global");
+  if (result.allowed) return null;
+  return Response.json(
+    { error: "Paradox Maker has reached its daily capacity. Thanks for your interest! Please try again tomorrow." },
     { status: 429, headers: { "Retry-After": String(result.retryAfterSeconds) } },
   );
 }

@@ -33,6 +33,9 @@ export function looksLikePromptInjection(text: string, { strict = false } = {}):
   return strict && IDEA_ONLY_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+/** Maximum length of the #Your Idea field, enforced in the input and in /api/paradox. */
+export const MAX_IDEA_LENGTH = 80;
+
 /**
  * The idea field: a short name of a technology, theory, industry, law, formula, etc.
  * Letters in any script, digits, spaces, and light punctuation only.

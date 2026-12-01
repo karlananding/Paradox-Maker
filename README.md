@@ -73,6 +73,12 @@ The free tier is not enough for every feature:
 
 No request passes `temperature`, `topP`, or `topK`.
 
+## Sharing and portfolio
+
+- **Copy Idea.** Each card has a button that copies a plain-text summary to the clipboard: title, pairing, paradox, rationale, match status, Google sources, and an attribution line. There is no URL sharing.
+- **Header.** "← gunukim.com" links back to the portfolio. "How It Works" opens a modal that explains the three-stage architecture.
+- **Previews.** `metadataBase` is `https://paradoxmaker.gunukim.com`. Open Graph and Twitter metadata are set in `layout.tsx`, and `opengraph-image.tsx` generates the 1200×630 preview card.
+
 ## Protection and fair use
 
 - **Ownership.** Every page has a footer reading "© 2026 Paradox Maker by Gunu Kim. All rights reserved.", with a link to the [Terms of Service](src/app/terms/page.tsx) at `/terms` and a note that AI outputs are for brainstorming only. The terms cover IP ownership, a ban on scraping, reverse engineering, prompt extraction and AI training, a personal, educational and portfolio-evaluation license, a warning not to submit confidential or personal data, and New Jersey governing law.
@@ -81,10 +87,10 @@ No request passes `temperature`, `topP`, or `topK`.
 
   | Endpoint | Per minute | Per day |
   |---|---|---|
-  | `/api/paradox` | 5 | 30 |
-  | `/api/generate-image`, `/api/verify-search` (each) | 20 | 120 |
+  | `/api/paradox` | 5 per IP | 30 per IP, 150 total |
+  | `/api/generate-image`, `/api/verify-search` (each) | 20 per IP | 120 per IP |
 
-  Over the limit, the API returns HTTP 429 with a `Retry-After` header and a friendly message. Counters live in memory, so on Vercel each warm instance counts separately. For a strict global limit, back the `RateLimiter` with a shared store such as Upstash Redis.
+  One run makes 3 image and 3 search requests, so a normal run never reaches the image or search limits. The 150-per-day total for `/api/paradox` caps billing across all visitors. The idea is limited to 80 characters in both the input field and the API. Over a limit, the API returns HTTP 429 with a `Retry-After` header and a friendly message. Counters live in memory, so on Vercel each warm instance counts separately. For a strict global limit, back the `RateLimiter` with a shared store such as Upstash Redis.
 - **Prompt guardrails.** The system prompts live only in `server-only` modules (`paradox-engine.ts`, `search-verifier.ts`, `image-generator.ts`, `gemini.ts`), so importing them into client code fails the build. The idea field accepts letters, digits, spaces, and light punctuation, and obvious injection or prompt-extraction phrases are refused ([`src/lib/input-guard.ts`](src/lib/input-guard.ts)). The model also receives the idea inside `<idea>` tags and is told to treat it as data and never reveal its instructions.
 
 ## Deploying to Vercel
