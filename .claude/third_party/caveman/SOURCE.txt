@@ -1,0 +1,2 @@
+﻿Source: https://github.com/juliusbrussee/caveman (commit 41d4d9afb04a62a4ced3285326998b44895493b1)
+Copied: plugins/caveman/skills -> .claude/skills, plugins/caveman/agents -> .claude/agents
