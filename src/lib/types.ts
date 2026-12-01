@@ -1,21 +1,26 @@
-/** One paradox combination returned by /api/paradox. */
-export interface ParadoxCombination {
+export type MatchStatus = "No Direct Match" | "Direct Match" | "Similar Match";
+
+/** One paradox returned by /api/paradox. Field names follow the public output contract. */
+export interface Paradox {
   id: string;
-  /** Combined paradox title, e.g. "Computing Philosophy". */
+  /** Paradox name, fusing the idea with the partner domain. */
   title: string;
-  /** The domain from the curated pool paired with #Blank. */
-  partnerDomain: string;
+  /** The paradox itself, in one sentence. */
+  paradox_statement: string;
   /** 2–3 sentences on why the collision is unexpected yet fertile. */
-  rationale: string;
-  /** Always true: every card gets a visual. */
-  hasVisualMetaphor: boolean;
+  explanation: string;
+  match_status: MatchStatus;
+  /** Name of the established paradox/law/principle; null for "No Direct Match". */
+  matched_reference: string | null;
+  /** 1–2 sentences on the connection; null for "No Direct Match". */
+  match_reasoning: string | null;
+  /** The domain from the curated pool paired with the idea. */
+  partnerDomain: string;
   needsBackground: boolean;
   /** Concrete visual metaphor for the image generator. */
   imagePrompt: string;
   /** Rank-based similarity percentile of the partner vs the idea (0–100, higher = closer). */
   similarityPercentile: number;
-  /** Google Search verification, done server-side before the card is selected. */
-  verification: VerifyResponse;
 }
 
 export interface ParadoxRequest {
@@ -27,11 +32,8 @@ export interface ParadoxResponse {
   blank: string;
   creativity: number;
   tier: CreativityTier;
-  combinations: ParadoxCombination[];
-  /** True when at least 2 of the returned cards are "No Direct Match". */
-  noveltyTargetMet: boolean;
-  /** How many candidates were generated and search-verified before selection. */
-  candidatesChecked: number;
+  /** Exactly 3: two "No Direct Match" and one "Direct Match" or "Similar Match", in shuffled order. */
+  paradoxes: Paradox[];
 }
 
 export interface CreativityTier {

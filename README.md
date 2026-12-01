@@ -1,6 +1,6 @@
 # Paradox Maker
 
-Enter a technology, theory, industry, etc. (`#Your Idea`). Paradox Maker skips the domains semantically closest to it, samples distant ones, and asks Gemini for 7 provocative but innovation-fertile combinations. It checks each one against live Google Search and shows the best 3, at least 2 of them with no direct existing match. Every card is illustrated with Nano Banana.
+Enter a technology, theory, industry, etc. (`#Your Idea`). Paradox Maker skips the domains semantically closest to it, samples distant ones, and asks Gemini for exactly 3 paradoxes. Two are original syntheses with no direct match, and one links to an established paradox, law, or principle. Every card is illustrated with Nano Banana and shows related existing work from live Google Search.
 
 ## Stack
 
@@ -64,10 +64,11 @@ The free tier is not enough for every feature:
    | 50 | top 40% | 30–60th percentile |
    | 100 | top 70% | 0–30th percentile |
 
-   15–20 domains are drawn at random from the band. `gemini-4-hydrogen` proposes 7 candidates, ranked best first, using a JSON schema. It is told to favor unbuilt pairings over established fields, and to give every candidate a concrete visual metaphor. The output is validated (exactly 7, distinct, partners from the sample, image prompt present) with one retry.
-3. **Novelty selection** (`/api/paradox`). All 7 candidates are search-verified at the same time, each with a 20-second budget. `selectFinalCombinations` keeps 3 cards: at least 2 are "No Direct Match" whenever the search allows it, and at most 1 is "Similar Concepts Found". Unverified candidates (search unavailable) are preferred over similar ones. The response includes `noveltyTargetMet`, so the UI can say when search could not confirm enough novel candidates.
-4. **Images**. The browser requests an image for every one of the 3 cards at once (`/api/generate-image`, `Promise.allSettled`). Network errors and 5xx responses are retried once in the browser.
-5. **Search verification** (`src/lib/search-verifier.ts`). Step 1 runs Google Search grounding in plain-text mode. Step 2 classifies that text into a verdict without tools. Source links come only from the grounding metadata, never from model text. Rate limits and empty results degrade to a "Search unavailable" or "Novel" badge. `/api/verify-search` exposes the same check on its own.
+   15–20 domains are drawn at random from the band.
+3. **3 paradoxes, fixed distribution** (`/api/paradox`). `gemini-4-hydrogen` returns exactly 3 paradoxes using a JSON schema. Each one has `title`, `paradox_statement`, `explanation`, `match_status`, `matched_reference`, `match_reasoning` (plus `partnerDomain`, `imagePrompt`, `needsBackground`). The split is always 2 × `"No Direct Match"` (novel, previously unnamed paradoxes, with `matched_reference` and `match_reasoning` set to `null`) and 1 × `"Direct Match"` or `"Similar Match"`, which names an established paradox, law, or principle (for example Jevons Paradox or the Cobra Effect) and explains the link. `validateParadoxes` enforces the count, the split, and the null rules, with one retry. The server then shuffles the 3 so the matched card's position varies.
+4. **Cards**. Each card shows a badge at the top: Direct Match (emerald), Similar Match (indigo), or "No Direct Match • Original Synthesis" (subtle slate/violet). The matched card has a callout with the reference name and the reasoning.
+5. **Images and Google Search evidence**. For every card, the browser requests an image (`/api/generate-image`) and a Google Search lookup (`/api/verify-search`) at the same time. Network errors and 5xx responses on images are retried once. The search results appear as a neutral "Existing work on Google" summary with source links. The match badge, not the search, is the card's verdict.
+   - **How the lookup works** (`src/lib/search-verifier.ts`): Step 1 runs Google Search grounding in plain-text mode, and Step 2 summarizes it without tools. Source links come only from the grounding metadata, never from model text.
 6. **Image generation** (`src/lib/image-generator.ts`). Image-only output (`responseModalities: ["IMAGE"]`), `imageSize: "1K"`, `aspectRatio: "1:1"`. Unless `needsBackground` is true, the prompt forces an isolated subject on a white background. Transient errors are retried once, then the fallback model is tried. If no image can be made, the card shows a typographic "Idea × Domain" panel instead of an empty slot.
 
 No request passes `temperature`, `topP`, or `topK`.

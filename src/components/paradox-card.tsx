@@ -1,7 +1,7 @@
 "use client";
 
-import { CircleCheck, ExternalLink, Search, SearchX, Sparkles } from "lucide-react";
-import type { ParadoxCombination, VerifyResponse } from "@/lib/types";
+import { BookOpen, ExternalLink, GitCompareArrows, Link2, Loader2, Sparkles } from "lucide-react";
+import type { MatchStatus, Paradox, VerifyResponse } from "@/lib/types";
 
 export type AsyncState<T> =
   | { state: "idle" }
@@ -12,37 +12,114 @@ export type AsyncState<T> =
 interface Props {
   index: number;
   blank: string;
-  combo: ParadoxCombination;
+  paradox: Paradox;
   image: AsyncState<string>;
+  search: AsyncState<VerifyResponse>;
 }
 
-export function ParadoxCard({ index, blank, combo, image }: Props) {
+export function ParadoxCard({ index, blank, paradox, image, search }: Props) {
+  const matched = paradox.match_status !== "No Direct Match";
   return (
     <article
       data-testid="paradox-card"
+      data-match-status={paradox.match_status}
       className="flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_1px_0_rgba(0,0,0,0.03)]"
     >
-      <ImageSlot image={image} alt={combo.imagePrompt} left={blank} right={combo.partnerDomain} />
+      <div className="flex items-center justify-between gap-2 border-b border-stone-100 px-5 py-3">
+        <MatchBadge status={paradox.match_status} />
+        <span className="shrink-0 whitespace-nowrap text-[11px] font-medium uppercase tracking-[0.14em] text-stone-400">
+          No. {String(index + 1).padStart(2, "0")}
+        </span>
+      </div>
+
+      <ImageSlot image={image} alt={paradox.imagePrompt} left={blank} right={paradox.partnerDomain} />
 
       <div className="flex flex-1 flex-col gap-4 p-6">
         <header className="flex flex-col gap-2">
-          <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-[0.14em] text-stone-400">
-            <span>No. {String(index + 1).padStart(2, "0")}</span>
-            <span title="Similarity percentile of the partner domain (lower = more distant)">
-              sim. p{Math.round(combo.similarityPercentile)}
+          <h3 className="font-serif text-2xl leading-tight text-stone-900">{paradox.title}</h3>
+          <p className="flex items-center justify-between gap-2 text-xs text-stone-500">
+            <span>
+              {blank} <span className="text-stone-300">×</span> {paradox.partnerDomain}
             </span>
-          </div>
-          <h3 className="font-serif text-2xl leading-tight text-stone-900">{combo.title}</h3>
-          <p className="text-xs text-stone-500">
-            {blank} <span className="text-stone-300">×</span> {combo.partnerDomain}
+            <span title="Similarity percentile of the partner domain (lower = more distant)" className="text-stone-400">
+              sim. p{Math.round(paradox.similarityPercentile)}
+            </span>
           </p>
         </header>
 
-        <p className="text-[15px] leading-relaxed text-stone-700">{combo.rationale}</p>
+        <blockquote className="border-l-2 border-stone-900 pl-4 font-serif text-lg leading-snug text-stone-900">
+          {paradox.paradox_statement}
+        </blockquote>
 
-        <VerifyBlock verify={combo.verification} />
+        <p className="text-[15px] leading-relaxed text-stone-700">{paradox.explanation}</p>
+
+        {matched && paradox.matched_reference && (
+          <MatchCallout
+            status={paradox.match_status}
+            reference={paradox.matched_reference}
+            reasoning={paradox.match_reasoning}
+          />
+        )}
+
+        <SearchBlock search={search} />
       </div>
     </article>
+  );
+}
+
+const BADGES: Record<MatchStatus, { label: string; className: string; icon: React.ReactNode }> = {
+  "Direct Match": {
+    label: "Direct Match",
+    className: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+    icon: <Link2 className="size-3.5" aria-hidden />,
+  },
+  "Similar Match": {
+    label: "Similar Match",
+    className: "bg-indigo-50 text-indigo-800 ring-indigo-200",
+    icon: <GitCompareArrows className="size-3.5" aria-hidden />,
+  },
+  "No Direct Match": {
+    label: "No Direct Match • Original Synthesis",
+    className: "bg-violet-50/60 text-slate-600 ring-violet-200/70",
+    icon: <Sparkles className="size-3.5" aria-hidden />,
+  },
+};
+
+function MatchBadge({ status }: { status: MatchStatus }) {
+  const badge = BADGES[status];
+  return (
+    <span
+      data-testid="match-badge"
+      className={`inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium ring-1 ring-inset ${badge.className}`}
+    >
+      {badge.icon}
+      {badge.label}
+    </span>
+  );
+}
+
+function MatchCallout({
+  status,
+  reference,
+  reasoning,
+}: {
+  status: MatchStatus;
+  reference: string;
+  reasoning: string | null;
+}) {
+  const tone =
+    status === "Direct Match"
+      ? "border-emerald-200 bg-emerald-50/70 text-emerald-900"
+      : "border-indigo-200 bg-indigo-50/70 text-indigo-900";
+  return (
+    <aside data-testid="match-callout" className={`flex flex-col gap-1.5 rounded-xl border px-4 py-3 ${tone}`}>
+      <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.14em] opacity-70">
+        <BookOpen className="size-3.5" aria-hidden />
+        Matched Reference
+      </span>
+      <span className="font-serif text-lg leading-tight">{reference}</span>
+      {reasoning && <p className="text-sm leading-relaxed opacity-90">{reasoning}</p>}
+    </aside>
   );
 }
 
@@ -90,35 +167,33 @@ function ImageSlot({
   );
 }
 
-function VerifyBlock({ verify }: { verify: VerifyResponse }) {
-  if (verify.status === "unavailable") {
+/** Supporting evidence from Google Search grounding. Neutral: the match badge above is the verdict. */
+function SearchBlock({ search }: { search: AsyncState<VerifyResponse> }) {
+  const heading = (
+    <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-stone-400">Existing work on Google</span>
+  );
+  if (search.state === "idle" || search.state === "loading") {
     return (
-      <div className="mt-auto flex flex-col gap-1 border-t border-stone-100 pt-4">
-        <Badge tone="muted" icon={<Search className="size-3.5" aria-hidden />}>
-          Search unavailable
-        </Badge>
-        <p className="text-xs text-stone-400">{verify.summary}</p>
+      <div className="mt-auto flex flex-col gap-1.5 border-t border-stone-100 pt-4">
+        {heading}
+        <span className="flex items-center gap-2 text-xs text-stone-400">
+          <Loader2 className="size-3.5 animate-spin" aria-hidden />
+          Searching…
+        </span>
       </div>
     );
   }
-
-  const { status, summary, sources } = verify;
+  const unavailable = search.state === "error" || search.value.status === "unavailable";
+  const summary = search.state === "error" ? "Search is unavailable right now." : search.value.summary;
+  const sources = search.state === "done" ? search.value.sources : [];
   return (
-    <div className="mt-auto flex flex-col gap-2 border-t border-stone-100 pt-4">
-      {status === "novel" ? (
-        <Badge tone="novel" icon={<CircleCheck className="size-3.5" aria-hidden />}>
-          Novel / No Direct Match
-        </Badge>
-      ) : (
-        <Badge tone="similar" icon={<SearchX className="size-3.5" aria-hidden />}>
-          Similar Concepts Found
-        </Badge>
-      )}
-      {summary && <p className="text-xs leading-relaxed text-stone-500">{summary}</p>}
+    <div data-testid="search-block" className="mt-auto flex flex-col gap-1.5 border-t border-stone-100 pt-4">
+      {heading}
+      <p className={`text-xs leading-relaxed ${unavailable ? "text-stone-400" : "text-stone-500"}`}>{summary}</p>
       {sources.length > 0 && (
-        <details className="group text-xs">
+        <details className="text-xs">
           <summary className="cursor-pointer select-none text-stone-500 hover:text-stone-900">
-            {sources.length} source{sources.length === 1 ? "" : "s"} from Google Search
+            {sources.length} source{sources.length === 1 ? "" : "s"}
           </summary>
           <ul className="mt-2 flex flex-col gap-1.5">
             {sources.map((s) => (
@@ -138,30 +213,5 @@ function VerifyBlock({ verify }: { verify: VerifyResponse }) {
         </details>
       )}
     </div>
-  );
-}
-
-function Badge({
-  tone,
-  icon,
-  children,
-}: {
-  tone: "novel" | "similar" | "muted";
-  icon: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  const tones = {
-    novel: "bg-emerald-50 text-emerald-800 ring-emerald-200",
-    similar: "bg-amber-50 text-amber-800 ring-amber-200",
-    muted: "bg-stone-50 text-stone-500 ring-stone-200",
-  };
-  return (
-    <span
-      data-testid="verify-badge"
-      className={`inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${tones[tone]}`}
-    >
-      {icon}
-      {children}
-    </span>
   );
 }

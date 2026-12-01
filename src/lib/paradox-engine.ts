@@ -11,8 +11,7 @@ import {
   isCompatible,
 } from "./embedding-codec";
 import { MODELS, getGemini } from "./gemini";
-import { type VerifyInput, verifyCombination } from "./search-verifier";
-import type { CreativityTier, ParadoxCombination, VerifyResponse } from "./types";
+import type { CreativityTier, MatchStatus, Paradox } from "./types";
 
 export { HARD_FLOOR_PERCENTILE, clampCreativity, creativityToTier };
 
@@ -20,14 +19,11 @@ export { HARD_FLOOR_PERCENTILE, clampCreativity, creativityToTier };
 /* Pure math & selection (unit-tested)                                 */
 /* ------------------------------------------------------------------ */
 
-/** Candidates generated and search-verified per run. */
-export const CANDIDATE_COUNT = 7;
-/** Cards returned to the UI. */
-export const FINAL_COUNT = 3;
-/** Minimum "No Direct Match" cards among the final ones, when enough candidates qualify. */
-export const MIN_NOVEL = 2;
-/** Per-candidate search verification budget, so the route stays under 60 s. */
-const VERIFY_TIMEOUT_MS = 20_000;
+/** Paradoxes per run: exactly 2 "No Direct Match" and 1 "Direct Match" or "Similar Match". */
+export const PARADOX_COUNT = 3;
+export const NOVEL_COUNT = 2;
+export const MATCHED_COUNT = 1;
+export const NO_MATCH: MatchStatus = "No Direct Match";
 export const MIN_SAMPLE = 15;
 export const MAX_SAMPLE = 20;
 
@@ -110,40 +106,61 @@ export function pickSampleSize(rng: () => number = Math.random): number {
   return MIN_SAMPLE + Math.floor(rng() * (MAX_SAMPLE - MIN_SAMPLE + 1));
 }
 
-export interface RawCombination {
+/** Model output for one paradox. Empty strings stand in for null in the schema. */
+export interface RawParadox {
   title: string;
+  paradox_statement: string;
+  explanation: string;
+  match_status: string;
+  matched_reference: string;
+  match_reasoning: string;
   partnerDomain: string;
-  rationale: string;
   needsBackground: boolean;
   imagePrompt: string;
 }
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+const isText = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 
 /**
- * Validate model output: exactly `expectedCount` combinations, distinct titles and
- * partners, partners drawn from the sampled list (never the idea itself), non-empty
- * text, and an image prompt on every combination. Returns problems; empty = valid.
+ * Validate model output: exactly 3 paradoxes, exactly 2 "No Direct Match" (empty
+ * reference and reasoning) and exactly 1 "Direct Match" or "Similar Match" (with
+ * reference and reasoning); distinct titles and partners drawn from the sampled
+ * list; non-empty text and an image prompt on every item. Returns problems; empty = valid.
  */
-export function validateCombinations(
-  combos: readonly RawCombination[] | unknown,
+export function validateParadoxes(
+  items: readonly RawParadox[] | unknown,
   blank: string,
   allowedPartners: readonly string[],
-  expectedCount: number = CANDIDATE_COUNT,
 ): string[] {
   const problems: string[] = [];
-  if (!Array.isArray(combos)) return ["combinations is not an array"];
-  if (combos.length !== expectedCount) {
-    problems.push(`expected ${expectedCount} combinations, got ${combos.length}`);
+  if (!Array.isArray(items)) return ["paradoxes is not an array"];
+  if (items.length !== PARADOX_COUNT) {
+    problems.push(`expected ${PARADOX_COUNT} paradoxes, got ${items.length}`);
   }
   const allowed = new Set(allowedPartners.map(norm));
   const titles = new Set<string>();
   const partners = new Set<string>();
-  combos.forEach((raw, i) => {
-    const c = raw as Partial<RawCombination>;
-    const where = `combination ${i + 1}`;
-    if (typeof c.title !== "string" || !c.title.trim()) problems.push(`${where}: empty title`);
-    if (typeof c.rationale !== "string" || !c.rationale.trim()) problems.push(`${where}: empty rationale`);
+  let novel = 0;
+  let matched = 0;
+  items.forEach((raw, i) => {
+    const c = raw as Partial<RawParadox>;
+    const where = `paradox ${i + 1}`;
+    if (!isText(c.title)) problems.push(`${where}: empty title`);
+    if (!isText(c.paradox_statement)) problems.push(`${where}: empty paradox_statement`);
+    if (!isText(c.explanation)) problems.push(`${where}: empty explanation`);
+    if (c.match_status === NO_MATCH) {
+      novel++;
+      if (isText(c.matched_reference) || isText(c.match_reasoning)) {
+        problems.push(`${where}: "${NO_MATCH}" must have empty matched_reference and match_reasoning`);
+      }
+    } else if (c.match_status === "Direct Match" || c.match_status === "Similar Match") {
+      matched++;
+      if (!isText(c.matched_reference)) problems.push(`${where}: ${c.match_status} needs matched_reference`);
+      if (!isText(c.match_reasoning)) problems.push(`${where}: ${c.match_status} needs match_reasoning`);
+    } else {
+      problems.push(`${where}: invalid match_status "${String(c.match_status)}"`);
+    }
     if (typeof c.partnerDomain !== "string" || !c.partnerDomain.trim()) {
       problems.push(`${where}: empty partnerDomain`);
       return;
@@ -159,49 +176,18 @@ export function validateCombinations(
       titles.add(t);
     }
     if (typeof c.needsBackground !== "boolean") problems.push(`${where}: needsBackground not boolean`);
-    if (typeof c.imagePrompt !== "string" || !c.imagePrompt.trim()) problems.push(`${where}: missing imagePrompt`);
+    if (!isText(c.imagePrompt)) problems.push(`${where}: missing imagePrompt`);
   });
+  if (novel !== NOVEL_COUNT) problems.push(`expected ${NOVEL_COUNT} "${NO_MATCH}" items, got ${novel}`);
+  if (matched !== MATCHED_COUNT) {
+    problems.push(`expected ${MATCHED_COUNT} "Direct Match" or "Similar Match" item, got ${matched}`);
+  }
   return problems;
 }
 
-/**
- * Pick the final cards from search-verified candidates so that at least
- * `minNovel` are "novel" (No Direct Match) whenever enough exist.
- *
- * Preference: novel, then unverified (search unavailable), then similar, with at
- * most `finalCount - minNovel` similar cards. Only if that still leaves empty
- * slots are more similar cards used, and `noveltyTargetMet` reports false.
- * Selected cards keep their original (model-ranked) order.
- */
-export function selectFinalCombinations<T extends { verification: Pick<VerifyResponse, "status"> }>(
-  candidates: readonly T[],
-  finalCount: number = FINAL_COUNT,
-  minNovel: number = MIN_NOVEL,
-): { selected: T[]; noveltyTargetMet: boolean } {
-  const indexed = candidates.map((c, i) => ({ c, i }));
-  const novel = indexed.filter((x) => x.c.verification.status === "novel");
-  const unknown = indexed.filter((x) => x.c.verification.status === "unavailable");
-  const similar = indexed.filter((x) => x.c.verification.status === "similar");
-  const maxSimilar = Math.max(0, finalCount - minNovel);
-
-  const picked: { c: T; i: number }[] = novel.slice(0, finalCount);
-  for (const x of unknown) if (picked.length < finalCount) picked.push(x);
-  let similarUsed = 0;
-  for (const x of similar) {
-    if (picked.length >= finalCount) break;
-    if (similarUsed < maxSimilar) {
-      picked.push(x);
-      similarUsed++;
-    }
-  }
-  // Not enough novel or unverified candidates: fill the rest rather than return fewer cards.
-  for (const x of similar) if (picked.length < finalCount && !picked.includes(x)) picked.push(x);
-
-  const novelCount = picked.filter((x) => x.c.verification.status === "novel").length;
-  return {
-    selected: picked.sort((a, b) => a.i - b.i).map((x) => x.c),
-    noveltyTargetMet: novelCount >= Math.min(minNovel, finalCount),
-  };
+/** Fisher–Yates shuffle of the whole list (new array), so the matched card's position varies. */
+export function shuffle<T>(items: readonly T[], rng: () => number = Math.random): T[] {
+  return sampleWithoutReplacement(items, items.length, rng);
 }
 
 /* ------------------------------------------------------------------ */
@@ -260,24 +246,40 @@ function getPoolEmbeddings(): Promise<{ name: string; vector: number[] }[]> {
 const RESPONSE_SCHEMA = {
   type: "object",
   properties: {
-    combinations: {
+    paradoxes: {
       type: "array",
-      minItems: CANDIDATE_COUNT,
-      maxItems: CANDIDATE_COUNT,
+      minItems: PARADOX_COUNT,
+      maxItems: PARADOX_COUNT,
       items: {
         type: "object",
         properties: {
           title: {
             type: "string",
-            description: "Combined paradox title: the idea fused with the partner domain, e.g. 'Computing Philosophy'.",
+            description: "Short paradox name fusing the idea with the partner domain, e.g. 'The Computing Philosophy Paradox'.",
+          },
+          paradox_statement: {
+            type: "string",
+            description: "The paradox itself in one sentence, e.g. 'The more a system can explain itself, the less it can be explained.'",
+          },
+          explanation: {
+            type: "string",
+            description: "2–3 sentences: why the collision is unexpected yet has breakthrough potential.",
+          },
+          match_status: {
+            type: "string",
+            enum: ["No Direct Match", "Direct Match", "Similar Match"],
+          },
+          matched_reference: {
+            type: "string",
+            description: "Name of the established paradox, law, or principle; empty string for No Direct Match.",
+          },
+          match_reasoning: {
+            type: "string",
+            description: "1–2 sentences on why it connects to matched_reference; empty string for No Direct Match.",
           },
           partnerDomain: {
             type: "string",
             description: "Exactly one domain name copied verbatim from the candidate list.",
-          },
-          rationale: {
-            type: "string",
-            description: "2–3 sentences: why the collision is unexpected yet has breakthrough potential.",
           },
           needsBackground: {
             type: "boolean",
@@ -289,22 +291,35 @@ const RESPONSE_SCHEMA = {
               "Concrete visual metaphor that fuses a physical or symbolic object for the idea with one for the partner domain.",
           },
         },
-        required: ["title", "partnerDomain", "rationale", "needsBackground", "imagePrompt"],
+        required: [
+          "title",
+          "paradox_statement",
+          "explanation",
+          "match_status",
+          "matched_reference",
+          "match_reasoning",
+          "partnerDomain",
+          "needsBackground",
+          "imagePrompt",
+        ],
       },
     },
   },
-  required: ["combinations"],
+  required: ["paradoxes"],
 } as const;
 
 const SYSTEM_INSTRUCTION = `You are an innovation strategist who engineers productive paradoxes.
-Given the user's idea (a technology, theory, industry, law, formula, or similar) and a list of candidate domains, propose the ${CANDIDATE_COUNT} most provocative yet innovation-fertile pairings, ordered best first.
-Rules:
-- Each pairing uses the idea plus exactly ONE candidate domain, copied verbatim into partnerDomain. Use each candidate at most once.
-- Favor truly unbuilt, non-obvious interdisciplinary collisions. Avoid pairings that are already established fields, well-known products, or famous research areas (for example "Computational Biology" or "Behavioral Finance") whenever a less explored pairing exists. Each pairing will be checked against Google Search, and ones with no direct existing match are preferred.
-- The title fuses both fields as nouns or noun phrases (e.g. "Computing Philosophy", "Mycology Logistics"). Never use generic everyday adjectives or casual household words.
-- The rationale is 2–3 sentences: why the pairing looks absurd at first, and the concrete breakthrough it could unlock (in the spirit of "Mobile Phone + Video").
-- Every pairing MUST have a concrete visual metaphor in imagePrompt that combines a physical or symbolic object representing the idea with one representing the partner domain. Example for Computing + Philosophy: "An android with a retro CRT computer monitor head sitting in the pose of Rodin's The Thinker". Describe the subject only, as a minimalist editorial illustration. No text, letters, or logos in the image.
-- Set needsBackground true only when the metaphor needs an environment to read; otherwise false.`;
+Given the user's idea (a technology, theory, industry, law, formula, or similar) and a list of candidate domains, return exactly ${PARADOX_COUNT} paradoxes, each pairing the idea with one candidate domain.
+Distribution (mandatory):
+- Exactly ${NOVEL_COUNT} items with match_status "No Direct Match": novel, previously unnamed paradoxes specific to the user's idea. Favor truly unbuilt, non-obvious interdisciplinary collisions, not established fields or famous research areas. matched_reference and match_reasoning must be empty strings.
+- Exactly ${MATCHED_COUNT} item with match_status "Direct Match" (an established paradox already exists directly in that domain) or "Similar Match" (structurally analogous to a famous paradox, economic law, or philosophical principle, such as Jevons Paradox, Moravec's Paradox, the Cobra Effect, Goodhart's Law, or the Ship of Theseus). matched_reference names that existing paradox, law, or principle exactly; match_reasoning explains the connection in 1–2 sentences. Only cite real, well-known references.
+Rules for every item:
+- partnerDomain is exactly ONE candidate domain, copied verbatim. Use each candidate at most once.
+- title names the paradox, fusing both fields as nouns or noun phrases. Never use generic everyday adjectives or casual household words.
+- paradox_statement states the paradox itself in one sentence.
+- explanation is 2–3 sentences: why the collision looks absurd at first, and the concrete breakthrough it could unlock (in the spirit of "Mobile Phone + Video").
+- imagePrompt is a concrete visual metaphor combining a physical or symbolic object for the idea with one for the partner domain. Example for Computing + Philosophy: "An android with a retro CRT computer monitor head sitting in the pose of Rodin's The Thinker". Describe the subject only, as a minimalist editorial illustration. No text, letters, or logos in the image.
+- needsBackground is true only when the metaphor needs an environment to read; otherwise false.`;
 
 export interface GenerateOptions {
   rng?: () => number;
@@ -312,37 +327,35 @@ export interface GenerateOptions {
 
 export interface GenerateResult {
   tier: CreativityTier;
-  combinations: ParadoxCombination[];
-  noveltyTargetMet: boolean;
-  candidatesChecked: number;
+  paradoxes: Paradox[];
 }
 
-/** Resolve to the verification result, or "unavailable" if it errors or runs past the budget. */
-async function verifyWithTimeout(input: VerifyInput): Promise<VerifyResponse> {
-  const unavailable: VerifyResponse = {
-    status: "unavailable",
-    summary: "Search verification timed out.",
-    sources: [],
+/** Convert one validated model item to the API shape (empty strings become null). */
+export function toParadox(
+  raw: RawParadox,
+  index: number,
+  partner: { name: string; percentile: number },
+): Paradox {
+  const matched = raw.match_status !== NO_MATCH;
+  return {
+    id: `${index}-${partner.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+    title: raw.title.trim(),
+    paradox_statement: raw.paradox_statement.trim(),
+    explanation: raw.explanation.trim(),
+    match_status: raw.match_status as MatchStatus,
+    matched_reference: matched ? raw.matched_reference.trim() : null,
+    match_reasoning: matched ? raw.match_reasoning.trim() : null,
+    partnerDomain: partner.name,
+    needsBackground: raw.needsBackground,
+    imagePrompt: raw.imagePrompt.trim(),
+    similarityPercentile: Math.round(partner.percentile * 10) / 10,
   };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      verifyCombination(input),
-      new Promise<VerifyResponse>((resolve) => {
-        timer = setTimeout(() => resolve(unavailable), VERIFY_TIMEOUT_MS);
-      }),
-    ]);
-  } catch {
-    return { ...unavailable, summary: "Search verification is unavailable right now." };
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /**
- * Full pipeline: embed the idea, rank the pool, sample the band, ask Gemini for 7
- * candidates, search-verify all 7 concurrently, then keep 3 with at least 2
- * "No Direct Match" when the search results allow it.
+ * Full pipeline: embed the idea, rank the pool, sample the band, ask Gemini for
+ * exactly 3 paradoxes (2 "No Direct Match" + 1 "Direct Match"/"Similar Match"),
+ * validate, and shuffle so the matched card's position varies.
  */
 export async function generateParadoxes(
   blankInput: string,
@@ -360,49 +373,30 @@ export async function generateParadoxes(
   const ranked = rankBySimilarity(blankVector, candidates);
   const band = selectBand(ranked, tier);
   const sample = sampleWithoutReplacement(band, pickSampleSize(rng), rng);
-  if (sample.length < CANDIDATE_COUNT) {
-    throw new Error(`Only ${sample.length} candidate domains available; need ${CANDIDATE_COUNT}.`);
+  if (sample.length < PARADOX_COUNT) {
+    throw new Error(`Only ${sample.length} candidate domains available; need ${PARADOX_COUNT}.`);
   }
   const byName = new Map(sample.map((d) => [norm(d.name), d]));
   const allowedNames = sample.map((d) => d.name);
 
-  let raw: RawCombination[] = [];
+  let raw: RawParadox[] = [];
   let problems: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
-    raw = await requestCombinations(blank, allowedNames, problems);
-    problems = validateCombinations(raw, blank, allowedNames);
+    raw = await requestParadoxes(blank, allowedNames, problems);
+    problems = validateParadoxes(raw, blank, allowedNames);
     if (problems.length === 0) break;
   }
   if (problems.length > 0) throw new Error(`Model output failed validation: ${problems.join("; ")}`);
 
-  const candidatesList = await Promise.all(
-    raw.map(async (c, i): Promise<ParadoxCombination> => {
-      const partner = byName.get(norm(c.partnerDomain))!;
-      const title = c.title.trim();
-      const rationale = c.rationale.trim();
-      return {
-        id: `${i}-${partner.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-        title,
-        partnerDomain: partner.name,
-        rationale,
-        hasVisualMetaphor: true,
-        needsBackground: c.needsBackground,
-        imagePrompt: c.imagePrompt.trim(),
-        similarityPercentile: Math.round(partner.percentile * 10) / 10,
-        verification: await verifyWithTimeout({ title, blank, partnerDomain: partner.name, rationale }),
-      };
-    }),
-  );
-
-  const { selected, noveltyTargetMet } = selectFinalCombinations(candidatesList);
-  return { tier, combinations: selected, noveltyTargetMet, candidatesChecked: candidatesList.length };
+  const paradoxes = raw.map((c, i) => toParadox(c, i, byName.get(norm(c.partnerDomain))!));
+  return { tier, paradoxes: shuffle(paradoxes, rng) };
 }
 
-async function requestCombinations(
+async function requestParadoxes(
   blank: string,
   candidates: readonly string[],
   previousProblems: readonly string[],
-): Promise<RawCombination[]> {
+): Promise<RawParadox[]> {
   const ai = getGemini();
   const fix = previousProblems.length
     ? `\n\nYour previous answer was rejected for: ${previousProblems.join("; ")}. Fix these issues.`
@@ -420,6 +414,6 @@ async function requestCombinations(
   });
   const text = res.text;
   if (!text) throw new Error("Empty response from the reasoning model");
-  const parsed = JSON.parse(text) as { combinations?: RawCombination[] };
-  return parsed.combinations ?? [];
+  const parsed = JSON.parse(text) as { paradoxes?: RawParadox[] };
+  return parsed.paradoxes ?? [];
 }

@@ -14,8 +14,8 @@ export async function POST(request: Request) {
   const creativity = clampCreativity(Number(body?.creativity ?? 0));
 
   try {
-    const { tier, combinations, noveltyTargetMet, candidatesChecked } = await generateParadoxes(blank, creativity);
-    const payload: ParadoxResponse = { blank, creativity, tier, combinations, noveltyTargetMet, candidatesChecked };
+    const { tier, paradoxes } = await generateParadoxes(blank, creativity);
+    const payload: ParadoxResponse = { blank, creativity, tier, paradoxes };
     return Response.json(payload);
   } catch (error) {
     return errorResponse(error, "Could not generate paradox combinations.");

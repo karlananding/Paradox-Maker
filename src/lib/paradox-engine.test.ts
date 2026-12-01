@@ -1,22 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { DOMAIN_POOL } from "./domain-pool";
 import {
-  CANDIDATE_COUNT,
-  FINAL_COUNT,
   HARD_FLOOR_PERCENTILE,
-  MIN_NOVEL,
-  type RawCombination,
+  MATCHED_COUNT,
+  NOVEL_COUNT,
+  PARADOX_COUNT,
+  type RawParadox,
   cosineSimilarity,
   creativityToTier,
   pickSampleSize,
   rankBySimilarity,
   sampleWithoutReplacement,
   selectBand,
-  selectFinalCombinations,
-  validateCombinations,
+  shuffle,
+  toParadox,
+  validateParadoxes,
 } from "./paradox-engine";
 import { buildImagePrompt, ISOLATED_SUBJECT_CLAUSE, isTransientImageError } from "./image-generator";
-import type { VerifyStatus } from "./types";
 import { EMBEDDING_DIMENSIONS, decodeVector, encodeVector, isCompatible } from "./embedding-codec";
 import storedEmbeddings from "@/data/domain-embeddings.json";
 import { extractSources, fallbackVerdict } from "./search-verifier";
@@ -174,113 +174,102 @@ describe("sampling", () => {
   });
 });
 
-describe("validateCombinations", () => {
-  const allowed = [
-    "Mycology",
-    "Stoic Philosophy",
-    "Aquaculture",
-    "Acoustics",
-    "Tokenomics",
-    "Horology",
-    "Puppetry",
-    "Glaciology",
-  ];
-  const make = (partner: string, i: number): RawCombination => ({
-    title: `Computing ${partner}`,
+describe("validateParadoxes (exactly 3: 2 No Direct Match + 1 matched)", () => {
+  const allowed = ["Mycology", "Stoic Philosophy", "Aquaculture", "Acoustics", "Tokenomics"];
+  const novel = (partner: string): RawParadox => ({
+    title: `The ${partner} Paradox`,
+    paradox_statement: `The more ${partner}, the less certainty.`,
+    explanation: "It looks absurd. It could unlock something new.",
+    match_status: "No Direct Match",
+    matched_reference: "",
+    match_reasoning: "",
     partnerDomain: partner,
-    rationale: `Reason ${i}. It matters.`,
     needsBackground: false,
     imagePrompt: `A visual for ${partner}`,
   });
-  const valid = allowed.slice(0, CANDIDATE_COUNT).map(make);
-  const last = CANDIDATE_COUNT - 1;
+  const similar = (partner: string): RawParadox => ({
+    ...novel(partner),
+    match_status: "Similar Match",
+    matched_reference: "Jevons Paradox",
+    match_reasoning: "Efficiency gains raise total consumption, as in Jevons Paradox.",
+  });
+  const valid = [novel("Mycology"), similar("Aquaculture"), novel("Acoustics")];
+  const check = (items: unknown) => validateParadoxes(items, "Computing", allowed).join("; ");
 
-  it(`accepts ${CANDIDATE_COUNT} distinct, well-formed candidates`, () => {
-    expect(CANDIDATE_COUNT).toBeGreaterThanOrEqual(6);
-    expect(CANDIDATE_COUNT).toBeLessThanOrEqual(7);
-    expect(validateCombinations(valid, "Computing", allowed)).toEqual([]);
+  it("accepts 2 No Direct Match + 1 Similar Match or Direct Match", () => {
+    expect(PARADOX_COUNT).toBe(3);
+    expect(NOVEL_COUNT + MATCHED_COUNT).toBe(PARADOX_COUNT);
+    expect(validateParadoxes(valid, "Computing", allowed)).toEqual([]);
+    const direct = [novel("Mycology"), { ...similar("Aquaculture"), match_status: "Direct Match" }, novel("Acoustics")];
+    expect(validateParadoxes(direct, "Computing", allowed)).toEqual([]);
   });
 
-  it("rejects the wrong count", () => {
-    expect(validateCombinations(valid.slice(0, last), "Computing", allowed)).toContain(
-      `expected ${CANDIDATE_COUNT} combinations, got ${last}`,
+  it("rejects any count other than 3", () => {
+    expect(check(valid.slice(0, 2))).toMatch(/expected 3 paradoxes, got 2/);
+    expect(check([...valid, novel("Tokenomics")])).toMatch(/expected 3 paradoxes, got 4/);
+  });
+
+  it("rejects any distribution other than 2 novel + 1 matched", () => {
+    expect(check([novel("Mycology"), novel("Aquaculture"), novel("Acoustics")])).toMatch(
+      /expected 1 "Direct Match" or "Similar Match" item, got 0/,
     );
-    expect(validateCombinations([...valid, make("Glaciology", 8)], "Computing", allowed)[0]).toMatch(
-      new RegExp(`got ${CANDIDATE_COUNT + 1}`),
+    expect(check([similar("Mycology"), similar("Aquaculture"), novel("Acoustics")])).toMatch(
+      /expected 2 "No Direct Match" items, got 1/,
+    );
+    expect(check([novel("Mycology"), { ...similar("Aquaculture"), match_status: "Partial Match" }, novel("Acoustics")])).toMatch(
+      /invalid match_status "Partial Match"/,
     );
   });
 
-  it("rejects duplicate partners and duplicate titles", () => {
-    const dupPartner = [...valid.slice(0, last), { ...valid[last - 1], title: "Another title" }];
-    expect(validateCombinations(dupPartner, "Computing", allowed).join()).toMatch(/duplicate partner/);
-    const dupTitle = [...valid.slice(0, last), { ...valid[last], title: valid[0].title.toUpperCase() }];
-    expect(validateCombinations(dupTitle, "Computing", allowed).join()).toMatch(/duplicate title/);
+  it("requires reference and reasoning only on the matched item", () => {
+    expect(check([novel("Mycology"), { ...similar("Aquaculture"), matched_reference: " " }, novel("Acoustics")])).toMatch(
+      /needs matched_reference/,
+    );
+    expect(check([novel("Mycology"), { ...similar("Aquaculture"), match_reasoning: "" }, novel("Acoustics")])).toMatch(
+      /needs match_reasoning/,
+    );
+    expect(check([{ ...novel("Mycology"), matched_reference: "Moravec's Paradox" }, similar("Aquaculture"), novel("Acoustics")])).toMatch(
+      /must have empty matched_reference and match_reasoning/,
+    );
   });
 
-  it("rejects partners outside the sample, the idea itself, and missing image prompts", () => {
-    const outside = [...valid.slice(0, last), make("Chair", 9)];
-    expect(validateCombinations(outside, "Computing", allowed).join()).toMatch(/not in sampled domains/);
-    const self = [...valid.slice(0, last), make("Computing", 9)];
-    expect(validateCombinations(self, "Computing", [...allowed, "Computing"]).join()).toMatch(/equals the idea/);
-    const noPrompt = [...valid.slice(0, last), { ...valid[last], imagePrompt: " " }];
-    expect(validateCombinations(noPrompt, "Computing", allowed).join()).toMatch(/missing imagePrompt/);
+  it("rejects missing text, duplicates, partners outside the sample, and missing image prompts", () => {
+    expect(check([{ ...novel("Mycology"), paradox_statement: "" }, similar("Aquaculture"), novel("Acoustics")])).toMatch(
+      /empty paradox_statement/,
+    );
+    expect(check([novel("Mycology"), similar("Aquaculture"), novel("Mycology")])).toMatch(/duplicate partner/);
+    expect(check([novel("Mycology"), similar("Aquaculture"), novel("Chair")])).toMatch(/not in sampled domains/);
+    expect(check([novel("Mycology"), similar("Aquaculture"), { ...novel("Acoustics"), imagePrompt: "" }])).toMatch(
+      /missing imagePrompt/,
+    );
+    expect(validateParadoxes(null, "Computing", allowed)).toEqual(["paradoxes is not an array"]);
   });
 
-  it("rejects non-array input", () => {
-    expect(validateCombinations(null, "Computing", allowed)).toEqual(["combinations is not an array"]);
+  it("maps empty reference fields to null and keeps them on the matched item", () => {
+    const partner = { name: "Mycology", percentile: 72.34 };
+    const n = toParadox(novel("Mycology"), 0, partner);
+    expect(n.matched_reference).toBeNull();
+    expect(n.match_reasoning).toBeNull();
+    expect(n.similarityPercentile).toBe(72.3);
+    const m = toParadox(similar("Mycology"), 1, partner);
+    expect(m.match_status).toBe("Similar Match");
+    expect(m.matched_reference).toBe("Jevons Paradox");
+    expect(m.match_reasoning).toMatch(/Jevons/);
   });
 });
 
-describe("selectFinalCombinations (3 cards, at least 2 No Direct Match)", () => {
-  type S = VerifyStatus;
-  const cands = (...statuses: S[]) => statuses.map((status, i) => ({ id: `c${i}`, verification: { status } }));
-  const ids = (r: { selected: { id: string }[] }) => r.selected.map((c) => c.id);
-  const statusesOf = (r: { selected: { verification: { status: S } }[] }) => r.selected.map((c) => c.verification.status);
-
-  it("returns exactly 3 cards with at least 2 novel whenever 2+ novel candidates exist", () => {
-    expect(FINAL_COUNT).toBe(3);
-    expect(MIN_NOVEL).toBe(2);
-    const all: S[] = ["novel", "similar", "unavailable"];
-    // Every 7-candidate status combination (3^7 = 2187).
-    for (let n = 0; n < 3 ** CANDIDATE_COUNT; n++) {
-      const statuses = Array.from({ length: CANDIDATE_COUNT }, (_, k) => all[Math.floor(n / 3 ** k) % 3]);
-      const result = selectFinalCombinations(cands(...statuses));
-      const picked = statusesOf(result);
-      const novelAvailable = statuses.filter((s) => s === "novel").length;
-      expect(result.selected).toHaveLength(FINAL_COUNT);
-      expect(new Set(ids(result)).size).toBe(FINAL_COUNT);
-      if (novelAvailable >= MIN_NOVEL) {
-        expect(picked.filter((s) => s === "novel").length).toBeGreaterThanOrEqual(MIN_NOVEL);
-        expect(picked.filter((s) => s === "similar").length).toBeLessThanOrEqual(FINAL_COUNT - MIN_NOVEL);
-        expect(result.noveltyTargetMet).toBe(true);
-      } else {
-        expect(picked.filter((s) => s === "novel").length).toBe(novelAvailable);
-        expect(result.noveltyTargetMet).toBe(false);
-      }
+describe("shuffle", () => {
+  it("keeps all 3 items and moves the matched card across every position", () => {
+    const items = ["novel-a", "matched", "novel-b"];
+    const rng = seeded(11);
+    const positions = new Set<number>();
+    for (let i = 0; i < 200; i++) {
+      const out = shuffle(items, rng);
+      expect([...out].sort()).toEqual([...items].sort());
+      positions.add(out.indexOf("matched"));
     }
-  });
-
-  it("prefers 3 novel cards over a similar one", () => {
-    const r = selectFinalCombinations(cands("similar", "novel", "novel", "similar", "novel", "similar", "similar"));
-    expect(statusesOf(r)).toEqual(["novel", "novel", "novel"]);
-  });
-
-  it("allows one similar card when only 2 are novel", () => {
-    const r = selectFinalCombinations(cands("similar", "similar", "novel", "similar", "novel", "similar", "similar"));
-    expect(ids(r)).toEqual(["c0", "c2", "c4"]);
-    expect(r.noveltyTargetMet).toBe(true);
-  });
-
-  it("prefers unverified over similar cards and keeps the model's ranking order", () => {
-    const r = selectFinalCombinations(cands("similar", "unavailable", "novel", "similar", "similar", "similar", "similar"));
-    expect(ids(r)).toEqual(["c0", "c1", "c2"]);
-    expect(r.noveltyTargetMet).toBe(false);
-  });
-
-  it("still returns 3 cards when every candidate is similar", () => {
-    const r = selectFinalCombinations(cands(...Array<S>(CANDIDATE_COUNT).fill("similar")));
-    expect(ids(r)).toEqual(["c0", "c1", "c2"]);
-    expect(r.noveltyTargetMet).toBe(false);
+    expect(positions).toEqual(new Set([0, 1, 2]));
+    expect(items).toEqual(["novel-a", "matched", "novel-b"]); // input untouched
   });
 });
 

@@ -2,7 +2,7 @@
 
 import { ArrowRight, Loader2 } from "lucide-react";
 import { useRef, useState } from "react";
-import type { ImageResponse, ParadoxCombination, ParadoxResponse } from "@/lib/types";
+import type { ImageResponse, Paradox, ParadoxResponse, VerifyResponse } from "@/lib/types";
 import { CreativitySlider } from "./creativity-slider";
 import { ExamplesShowcase } from "./examples-showcase";
 import { type AsyncState, ParadoxCard } from "./paradox-card";
@@ -31,8 +31,8 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 }
 
 /** One client-side retry for network failures and 5xx responses (not 4xx such as quota limits). */
-async function fetchImage(combo: ParadoxCombination): Promise<string> {
-  const body = { imagePrompt: combo.imagePrompt, needsBackground: combo.needsBackground };
+async function fetchImage(paradox: Paradox): Promise<string> {
+  const body = { imagePrompt: paradox.imagePrompt, needsBackground: paradox.needsBackground };
   try {
     return (await postJson<ImageResponse>("/api/generate-image", body)).image;
   } catch (error) {
@@ -43,19 +43,39 @@ async function fetchImage(combo: ParadoxCombination): Promise<string> {
   }
 }
 
+type CardExtras = { image: AsyncState<string>; search: AsyncState<VerifyResponse> };
+
 export function ParadoxMaker() {
   const [idea, setIdea] = useState("");
   const [creativity, setCreativity] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ParadoxResponse | null>(null);
-  const [images, setImages] = useState<Record<string, AsyncState<string>>>({});
+  const [extras, setExtras] = useState<Record<string, CardExtras>>({});
   const runId = useRef(0);
 
-  const setImage = (run: number, id: string, state: AsyncState<string>) => {
+  const patch = (run: number, id: string, update: Partial<CardExtras>) => {
     if (run !== runId.current) return; // ignore results from an older run
-    setImages((prev) => ({ ...prev, [id]: state }));
+    setExtras((prev) => ({ ...prev, [id]: { ...prev[id], ...update } }));
   };
+
+  /** Image and Google Search lookup run concurrently for each card. */
+  const enrich = (run: number, seed: string, p: Paradox) =>
+    Promise.allSettled([
+      fetchImage(p).then(
+        (value) => patch(run, p.id, { image: { state: "done", value } }),
+        (err: Error) => patch(run, p.id, { image: { state: "error", message: err.message } }),
+      ),
+      postJson<VerifyResponse>("/api/verify-search", {
+        title: p.title,
+        blank: seed,
+        partnerDomain: p.partnerDomain,
+        rationale: `${p.paradox_statement} ${p.explanation}`,
+      }).then(
+        (value) => patch(run, p.id, { search: { state: "done", value } }),
+        (err: Error) => patch(run, p.id, { search: { state: "error", message: err.message } }),
+      ),
+    ]);
 
   const run = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -65,31 +85,26 @@ export function ParadoxMaker() {
     setLoading(true);
     setError(null);
     setResult(null);
-    setImages({});
+    setExtras({});
     try {
-      // The server generates 7 candidates, search-verifies them, and returns the best 3.
+      // 3 paradoxes: 2 "No Direct Match" + 1 "Direct/Similar Match", shuffled on the server.
       const data = await postJson<ParadoxResponse>("/api/paradox", { blank: seed, creativity });
       if (current !== runId.current) return;
       setResult(data);
-      setImages(Object.fromEntries(data.combinations.map((c) => [c.id, { state: "loading" } as const])));
-      setLoading(false);
-      // Ideas are on screen; every card gets its visual concurrently.
-      void Promise.allSettled(
-        data.combinations.map((c) =>
-          fetchImage(c).then(
-            (value) => setImage(current, c.id, { state: "done", value }),
-            (err: Error) => setImage(current, c.id, { state: "error", message: err.message }),
-          ),
+      setExtras(
+        Object.fromEntries(
+          data.paradoxes.map((p) => [p.id, { image: { state: "loading" }, search: { state: "loading" } } as CardExtras]),
         ),
       );
+      setLoading(false);
+      // Paradoxes are on screen; images and search evidence load per card.
+      void Promise.allSettled(data.paradoxes.map((p) => enrich(current, data.blank, p)));
     } catch (err) {
       if (current !== runId.current) return;
       setError((err as Error).message);
       setLoading(false);
     }
   };
-
-  const novelCount = result?.combinations.filter((c) => c.verification.status === "novel").length ?? 0;
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-col gap-12 px-6 py-16 sm:py-24">
@@ -144,7 +159,7 @@ export function ParadoxMaker() {
         </div>
         {loading && (
           <p className="text-xs text-stone-400" role="status">
-            Generating candidates and checking each one against Google Search. This can take up to a minute.
+            Generating 3 paradoxes and matching them against known paradoxes, laws, and principles…
           </p>
         )}
       </form>
@@ -173,20 +188,17 @@ export function ParadoxMaker() {
               the closest {result.tier.excludeTopPercent}% of domains, sampled from the {result.tier.band.min}–
               {result.tier.band.max} similarity percentile band.
             </p>
-            <p data-testid="novelty-summary">
-              {novelCount} of {result.combinations.length} cards have no direct match, chosen from{" "}
-              {result.candidatesChecked} search-verified candidates.
-              {!result.noveltyTargetMet && " Google Search could not confirm novelty for enough candidates this time."}
-            </p>
+            <p>Two original syntheses and one link to an established paradox, law, or principle.</p>
           </div>
           <div className="grid gap-6 md:grid-cols-3">
-            {result.combinations.map((combo, i) => (
+            {result.paradoxes.map((p, i) => (
               <ParadoxCard
-                key={combo.id}
+                key={p.id}
                 index={i}
                 blank={result.blank}
-                combo={combo}
-                image={images[combo.id] ?? { state: "loading" }}
+                paradox={p}
+                image={extras[p.id]?.image ?? { state: "loading" }}
+                search={extras[p.id]?.search ?? { state: "loading" }}
               />
             ))}
           </div>
