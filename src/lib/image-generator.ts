@@ -1,4 +1,4 @@
-import { MODELS, getGemini, isModelUnavailableError } from "./gemini";
+import { MODELS, getGemini, isModelUnavailableError, isOverloadedError } from "./gemini";
 
 export const ISOLATED_SUBJECT_CLAUSE =
   "Minimalist editorial illustration isolated on a pure solid white background, NO background scenery, NO environment, subject only";
@@ -46,7 +46,7 @@ export async function generateImage(imagePrompt: string, needsBackground: boolea
   try {
     return await generateWith(MODELS.image, prompt);
   } catch (error) {
-    if (!isModelUnavailableError(error)) throw error;
+    if (!isModelUnavailableError(error) && !isOverloadedError(error)) throw error;
     return generateWith(MODELS.imageFallback, prompt);
   }
 }

@@ -1,5 +1,5 @@
 import { ThinkingLevel, type GenerateContentResponse } from "@google/genai";
-import { MODELS, getGemini, isRateLimitError } from "./gemini";
+import { MODELS, getGemini, isOverloadedError, isRateLimitError } from "./gemini";
 import type { VerifyResponse, VerifySource } from "./types";
 
 export interface VerifyInput {
@@ -54,11 +54,14 @@ Report in plain text, at most 5 short bullet points, what already exists and how
     step1Text = res.text?.trim() ?? "";
     sources = extractSources(res);
   } catch (error) {
+    console.warn("Search grounding failed:", error instanceof Error ? error.message : error);
     return {
       status: "unavailable",
       summary: isRateLimitError(error)
         ? "Search is rate-limited right now. Try again in a minute."
-        : "Search verification is unavailable right now.",
+        : isOverloadedError(error)
+          ? "The search model is busy right now. Try again in a minute."
+          : "Search verification is unavailable right now.",
       sources: [],
     };
   }

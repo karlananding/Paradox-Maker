@@ -43,10 +43,19 @@ and open http://localhost:3000.
 | `npm test` | Unit tests (Vitest) |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | ESLint |
+| `npm run embed:domains` | Precompute domain-pool embeddings into `src/data/domain-embeddings.json`. Rerun after editing `src/lib/domain-pool.ts`; only new domains are embedded. |
+
+## Gemini API tier
+
+The free tier is not enough for every feature:
+
+- **Embeddings.** The free tier allows 100 embedded texts per minute, so the 211-domain pool can't be embedded during a request. It ships precomputed in `src/data/domain-embeddings.json` (int8-quantized, about 220 KB), and each run embeds only `#Blank`. `npm run embed:domains` is throttled to stay under the limit.
+- **Google Search grounding** and **Nano Banana image generation** return HTTP 429 on free-tier keys (quota 0). Cards then show "Search unavailable" or "Visual unavailable", and the ideas still render. Enable billing on the key's Google Cloud project to turn these on.
+- `gemini-4-hydrogen` sometimes returns HTTP 503 (high demand). The client retries once, then the UI asks you to try again. It does not wait out the SDK's default 60-second backoff.
 
 ## How it works
 
-1. **Semantic exclusion** (`src/lib/paradox-engine.ts`). The curated pool (`src/lib/domain-pool.ts`, 200+ domains) is embedded once per server instance and kept in memory; each run embeds only `#Blank`. Domains are ranked by cosine similarity. The closest 10% are always excluded.
+1. **Semantic exclusion** (`src/lib/paradox-engine.ts`). The curated pool (`src/lib/domain-pool.ts`, 200+ domains) is loaded from precomputed embeddings in `src/data/domain-embeddings.json`; each run embeds only `#Blank` (plus any domain missing from that file). Domains are ranked by cosine similarity. The closest 10% are always excluded.
 2. **Creativity slider** (`src/lib/creativity.ts`). Maps 0–100 to a similarity-percentile band, interpolated linearly between:
 
    | Slider | Excludes | Samples from |

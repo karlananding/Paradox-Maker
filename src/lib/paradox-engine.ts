@@ -1,6 +1,15 @@
 import { ThinkingLevel } from "@google/genai";
 import { HARD_FLOOR_PERCENTILE, clampCreativity, creativityToTier } from "./creativity";
+import storedEmbeddings from "@/data/domain-embeddings.json";
 import { DOMAIN_NAMES } from "./domain-pool";
+import {
+  EMBEDDING_DIMENSIONS,
+  EMBEDDING_MODEL,
+  EMBEDDING_TASK_TYPE,
+  type EmbeddingFile,
+  decodeVector,
+  isCompatible,
+} from "./embedding-codec";
 import { MODELS, getGemini } from "./gemini";
 import type { CreativityTier, ParadoxCombination } from "./types";
 
@@ -154,7 +163,6 @@ export function validateCombinations(
 /* Embeddings (cached)                                                  */
 /* ------------------------------------------------------------------ */
 
-const EMBED_DIMENSIONS = 768;
 const EMBED_BATCH = 100;
 
 let poolEmbeddings: Promise<{ name: string; vector: number[] }[]> | null = null;
@@ -165,9 +173,9 @@ async function embedTexts(texts: readonly string[]): Promise<number[][]> {
   for (let i = 0; i < texts.length; i += EMBED_BATCH) {
     const chunk = texts.slice(i, i + EMBED_BATCH);
     const res = await ai.models.embedContent({
-      model: MODELS.embedding,
+      model: EMBEDDING_MODEL,
       contents: chunk,
-      config: { taskType: "SEMANTIC_SIMILARITY", outputDimensionality: EMBED_DIMENSIONS },
+      config: { taskType: EMBEDDING_TASK_TYPE, outputDimensionality: EMBEDDING_DIMENSIONS },
     });
     const vectors = res.embeddings?.map((e) => e.values ?? []) ?? [];
     if (vectors.length !== chunk.length || vectors.some((v) => v.length === 0)) {
@@ -178,14 +186,25 @@ async function embedTexts(texts: readonly string[]): Promise<number[][]> {
   return out;
 }
 
-/** Domain pool embeddings, computed once per server instance and kept in memory. */
+/**
+ * Domain pool embeddings, kept in memory per server instance. Vectors come from
+ * src/data/domain-embeddings.json (npm run embed:domains); only pool names missing
+ * from that file are embedded at runtime.
+ */
 function getPoolEmbeddings(): Promise<{ name: string; vector: number[] }[]> {
-  poolEmbeddings ??= embedTexts(DOMAIN_NAMES)
-    .then((vectors) => DOMAIN_NAMES.map((name, i) => ({ name, vector: vectors[i] })))
-    .catch((error) => {
-      poolEmbeddings = null; // allow a retry on the next request
-      throw error;
-    });
+  poolEmbeddings ??= (async () => {
+    const stored = isCompatible(storedEmbeddings) ? (storedEmbeddings as EmbeddingFile).items : {};
+    const missing = DOMAIN_NAMES.filter((name) => !stored[name]);
+    const fresh = missing.length ? await embedTexts(missing) : [];
+    const freshByName = new Map(missing.map((name, i) => [name, fresh[i]]));
+    return DOMAIN_NAMES.map((name) => ({
+      name,
+      vector: stored[name] ? decodeVector(stored[name]) : freshByName.get(name)!,
+    }));
+  })().catch((error) => {
+    poolEmbeddings = null; // allow a retry on the next request
+    throw error;
+  });
   return poolEmbeddings;
 }
 

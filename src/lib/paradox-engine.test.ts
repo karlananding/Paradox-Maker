@@ -13,6 +13,8 @@ import {
   validateCombinations,
 } from "./paradox-engine";
 import { buildImagePrompt, ISOLATED_SUBJECT_CLAUSE } from "./image-generator";
+import { EMBEDDING_DIMENSIONS, decodeVector, encodeVector, isCompatible } from "./embedding-codec";
+import storedEmbeddings from "@/data/domain-embeddings.json";
 import { extractSources } from "./search-verifier";
 
 /** Deterministic PRNG (mulberry32) so sampling tests are reproducible. */
@@ -218,6 +220,32 @@ describe("domain pool", () => {
     const names = DOMAIN_POOL.map((d) => d.name.toLowerCase());
     expect(new Set(names).size).toBe(names.length);
     for (const casual of ["apple", "chair", "running"]) expect(names).not.toContain(casual);
+  });
+});
+
+describe("embedding codec", () => {
+  it("round-trips vectors with pairwise cosine similarity preserved to within 2e-3", () => {
+    const rng = seeded(3);
+    const rand = () => Array.from({ length: EMBEDDING_DIMENSIONS }, () => rng() * 2 - 1);
+    for (let i = 0; i < 20; i++) {
+      const a = rand();
+      const b = rand();
+      const decodedA = decodeVector(encodeVector(a));
+      expect(decodedA).toHaveLength(EMBEDDING_DIMENSIONS);
+      expect(cosineSimilarity(a, decodedA)).toBeGreaterThan(0.9995);
+      expect(Math.abs(cosineSimilarity(decodedA, decodeVector(encodeVector(b))) - cosineSimilarity(a, b))).toBeLessThan(
+        2e-3,
+      );
+    }
+  });
+
+  it("ships precomputed embeddings for every domain in the pool", () => {
+    expect(isCompatible(storedEmbeddings)).toBe(true);
+    const items = storedEmbeddings.items as Record<string, string>;
+    for (const d of DOMAIN_POOL) {
+      expect(items[d.name], d.name).toBeTypeOf("string");
+      expect(decodeVector(items[d.name])).toHaveLength(EMBEDDING_DIMENSIONS);
+    }
   });
 });
 

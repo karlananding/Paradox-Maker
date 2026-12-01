@@ -1,4 +1,4 @@
-import { MissingApiKeyError, isRateLimitError } from "./gemini";
+import { MissingApiKeyError, isOverloadedError, isRateLimitError } from "./gemini";
 
 /** Map a server error to a JSON response without leaking internals. */
 export function errorResponse(error: unknown, fallback: string): Response {
@@ -6,7 +6,15 @@ export function errorResponse(error: unknown, fallback: string): Response {
     return Response.json({ error: error.message }, { status: 500 });
   }
   if (isRateLimitError(error)) {
+    console.warn(`${fallback} (rate limited)`, error instanceof Error ? error.message : error);
     return Response.json({ error: "Gemini rate limit reached. Wait a moment and try again." }, { status: 429 });
+  }
+  if (isOverloadedError(error)) {
+    console.warn(`${fallback} (model overloaded)`, error instanceof Error ? error.message : error);
+    return Response.json(
+      { error: "The Gemini model is busy right now (high demand). Try again in a minute." },
+      { status: 503 },
+    );
   }
   console.error(fallback, error);
   return Response.json({ error: fallback }, { status: 502 });
