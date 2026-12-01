@@ -86,6 +86,17 @@ export function SiteHeader() {
             </button>
           </div>
 
+          <aside
+            data-testid="paradox-framing"
+            className="rounded-2xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm leading-relaxed text-stone-600"
+          >
+            <span className="font-semibold text-stone-800">Why &lsquo;Paradox&rsquo;?</span>{" "}
+            <em>
+              Here, &lsquo;Paradox&rsquo; refers to creative tension—deliberately colliding two semantically distant
+              domains that seemingly don&rsquo;t belong together to spark non-obvious breakthroughs.
+            </em>
+          </aside>
+
           <ol className="flex flex-col gap-5">
             {STAGES.map((stage, i) => (
               <li key={stage.title} className="flex gap-4">
