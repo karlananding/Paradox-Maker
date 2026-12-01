@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { DOMAIN_POOL } from "./domain-pool";
 import {
-  COMBINATION_COUNT,
+  CANDIDATE_COUNT,
+  FINAL_COUNT,
   HARD_FLOOR_PERCENTILE,
+  MIN_NOVEL,
   type RawCombination,
   cosineSimilarity,
   creativityToTier,
@@ -10,12 +12,14 @@ import {
   rankBySimilarity,
   sampleWithoutReplacement,
   selectBand,
+  selectFinalCombinations,
   validateCombinations,
 } from "./paradox-engine";
-import { buildImagePrompt, ISOLATED_SUBJECT_CLAUSE } from "./image-generator";
+import { buildImagePrompt, ISOLATED_SUBJECT_CLAUSE, isTransientImageError } from "./image-generator";
+import type { VerifyStatus } from "./types";
 import { EMBEDDING_DIMENSIONS, decodeVector, encodeVector, isCompatible } from "./embedding-codec";
 import storedEmbeddings from "@/data/domain-embeddings.json";
-import { extractSources } from "./search-verifier";
+import { extractSources, fallbackVerdict } from "./search-verifier";
 
 /** Deterministic PRNG (mulberry32) so sampling tests are reproducible. */
 function seeded(seed: number) {
@@ -171,46 +175,112 @@ describe("sampling", () => {
 });
 
 describe("validateCombinations", () => {
-  const allowed = ["Mycology", "Stoic Philosophy", "Aquaculture", "Acoustics", "Tokenomics", "Horology"];
+  const allowed = [
+    "Mycology",
+    "Stoic Philosophy",
+    "Aquaculture",
+    "Acoustics",
+    "Tokenomics",
+    "Horology",
+    "Puppetry",
+    "Glaciology",
+  ];
   const make = (partner: string, i: number): RawCombination => ({
     title: `Computing ${partner}`,
     partnerDomain: partner,
     rationale: `Reason ${i}. It matters.`,
-    hasVisualMetaphor: i % 2 === 0,
     needsBackground: false,
-    imagePrompt: i % 2 === 0 ? `A visual for ${partner}` : "",
+    imagePrompt: `A visual for ${partner}`,
   });
-  const valid = allowed.slice(0, 5).map(make);
+  const valid = allowed.slice(0, CANDIDATE_COUNT).map(make);
+  const last = CANDIDATE_COUNT - 1;
 
-  it("accepts 5 distinct, well-formed combinations", () => {
+  it(`accepts ${CANDIDATE_COUNT} distinct, well-formed candidates`, () => {
+    expect(CANDIDATE_COUNT).toBeGreaterThanOrEqual(6);
+    expect(CANDIDATE_COUNT).toBeLessThanOrEqual(7);
     expect(validateCombinations(valid, "Computing", allowed)).toEqual([]);
   });
 
   it("rejects the wrong count", () => {
-    expect(validateCombinations(valid.slice(0, 4), "Computing", allowed)).toContain(
-      `expected ${COMBINATION_COUNT} combinations, got 4`,
+    expect(validateCombinations(valid.slice(0, last), "Computing", allowed)).toContain(
+      `expected ${CANDIDATE_COUNT} combinations, got ${last}`,
     );
-    expect(validateCombinations([...valid, make("Horology", 5)], "Computing", allowed)[0]).toMatch(/got 6/);
+    expect(validateCombinations([...valid, make("Glaciology", 8)], "Computing", allowed)[0]).toMatch(
+      new RegExp(`got ${CANDIDATE_COUNT + 1}`),
+    );
   });
 
   it("rejects duplicate partners and duplicate titles", () => {
-    const dupPartner = [...valid.slice(0, 4), { ...valid[3], title: "Another title" }];
+    const dupPartner = [...valid.slice(0, last), { ...valid[last - 1], title: "Another title" }];
     expect(validateCombinations(dupPartner, "Computing", allowed).join()).toMatch(/duplicate partner/);
-    const dupTitle = [...valid.slice(0, 4), { ...valid[4], title: valid[0].title.toUpperCase() }];
+    const dupTitle = [...valid.slice(0, last), { ...valid[last], title: valid[0].title.toUpperCase() }];
     expect(validateCombinations(dupTitle, "Computing", allowed).join()).toMatch(/duplicate title/);
   });
 
-  it("rejects partners outside the sample, #Blank itself, and missing image prompts", () => {
-    const outside = [...valid.slice(0, 4), make("Chair", 9)];
+  it("rejects partners outside the sample, the idea itself, and missing image prompts", () => {
+    const outside = [...valid.slice(0, last), make("Chair", 9)];
     expect(validateCombinations(outside, "Computing", allowed).join()).toMatch(/not in sampled domains/);
-    const self = [...valid.slice(0, 4), make("Computing", 9)];
-    expect(validateCombinations(self, "Computing", [...allowed, "Computing"]).join()).toMatch(/equals #Blank/);
-    const noPrompt = [...valid.slice(0, 4), { ...valid[4], hasVisualMetaphor: true, imagePrompt: " " }];
-    expect(validateCombinations(noPrompt, "Computing", allowed).join()).toMatch(/no imagePrompt/);
+    const self = [...valid.slice(0, last), make("Computing", 9)];
+    expect(validateCombinations(self, "Computing", [...allowed, "Computing"]).join()).toMatch(/equals the idea/);
+    const noPrompt = [...valid.slice(0, last), { ...valid[last], imagePrompt: " " }];
+    expect(validateCombinations(noPrompt, "Computing", allowed).join()).toMatch(/missing imagePrompt/);
   });
 
   it("rejects non-array input", () => {
     expect(validateCombinations(null, "Computing", allowed)).toEqual(["combinations is not an array"]);
+  });
+});
+
+describe("selectFinalCombinations (3 cards, at least 2 No Direct Match)", () => {
+  type S = VerifyStatus;
+  const cands = (...statuses: S[]) => statuses.map((status, i) => ({ id: `c${i}`, verification: { status } }));
+  const ids = (r: { selected: { id: string }[] }) => r.selected.map((c) => c.id);
+  const statusesOf = (r: { selected: { verification: { status: S } }[] }) => r.selected.map((c) => c.verification.status);
+
+  it("returns exactly 3 cards with at least 2 novel whenever 2+ novel candidates exist", () => {
+    expect(FINAL_COUNT).toBe(3);
+    expect(MIN_NOVEL).toBe(2);
+    const all: S[] = ["novel", "similar", "unavailable"];
+    // Every 7-candidate status combination (3^7 = 2187).
+    for (let n = 0; n < 3 ** CANDIDATE_COUNT; n++) {
+      const statuses = Array.from({ length: CANDIDATE_COUNT }, (_, k) => all[Math.floor(n / 3 ** k) % 3]);
+      const result = selectFinalCombinations(cands(...statuses));
+      const picked = statusesOf(result);
+      const novelAvailable = statuses.filter((s) => s === "novel").length;
+      expect(result.selected).toHaveLength(FINAL_COUNT);
+      expect(new Set(ids(result)).size).toBe(FINAL_COUNT);
+      if (novelAvailable >= MIN_NOVEL) {
+        expect(picked.filter((s) => s === "novel").length).toBeGreaterThanOrEqual(MIN_NOVEL);
+        expect(picked.filter((s) => s === "similar").length).toBeLessThanOrEqual(FINAL_COUNT - MIN_NOVEL);
+        expect(result.noveltyTargetMet).toBe(true);
+      } else {
+        expect(picked.filter((s) => s === "novel").length).toBe(novelAvailable);
+        expect(result.noveltyTargetMet).toBe(false);
+      }
+    }
+  });
+
+  it("prefers 3 novel cards over a similar one", () => {
+    const r = selectFinalCombinations(cands("similar", "novel", "novel", "similar", "novel", "similar", "similar"));
+    expect(statusesOf(r)).toEqual(["novel", "novel", "novel"]);
+  });
+
+  it("allows one similar card when only 2 are novel", () => {
+    const r = selectFinalCombinations(cands("similar", "similar", "novel", "similar", "novel", "similar", "similar"));
+    expect(ids(r)).toEqual(["c0", "c2", "c4"]);
+    expect(r.noveltyTargetMet).toBe(true);
+  });
+
+  it("prefers unverified over similar cards and keeps the model's ranking order", () => {
+    const r = selectFinalCombinations(cands("similar", "unavailable", "novel", "similar", "similar", "similar", "similar"));
+    expect(ids(r)).toEqual(["c0", "c1", "c2"]);
+    expect(r.noveltyTargetMet).toBe(false);
+  });
+
+  it("still returns 3 cards when every candidate is similar", () => {
+    const r = selectFinalCombinations(cands(...Array<S>(CANDIDATE_COUNT).fill("similar")));
+    expect(ids(r)).toEqual(["c0", "c1", "c2"]);
+    expect(r.noveltyTargetMet).toBe(false);
   });
 });
 
@@ -254,6 +324,14 @@ describe("image prompt", () => {
     expect(buildImagePrompt("A clock made of mushrooms", false)).toContain(ISOLATED_SUBJECT_CLAUSE);
     expect(buildImagePrompt("A clock made of mushrooms", true)).not.toContain(ISOLATED_SUBJECT_CLAUSE);
   });
+
+  it("retries transient image errors but not quota errors", () => {
+    expect(isTransientImageError({ status: 503, message: "UNAVAILABLE" })).toBe(true);
+    expect(isTransientImageError({ status: 500, message: "INTERNAL" })).toBe(true);
+    expect(isTransientImageError(new TypeError("fetch failed"))).toBe(true);
+    expect(isTransientImageError({ status: 429, message: "RESOURCE_EXHAUSTED quota" })).toBe(false);
+    expect(isTransientImageError({ status: 400, message: "INVALID_ARGUMENT" })).toBe(false);
+  });
 });
 
 describe("extractSources", () => {
@@ -277,6 +355,11 @@ describe("extractSources", () => {
       { title: "Paper A", url: "https://example.org/a" },
       { title: "example.com", url: "https://example.com/b" },
     ]);
+  });
+
+  it("falls back to Step 1 wording for the verdict", () => {
+    expect(fallbackVerdict("No direct match. Nearest work: haptic feedback research.")).toBe("novel");
+    expect(fallbackVerdict("- Startup X sells exactly this product.")).toBe("similar");
   });
 
   it("returns an empty list when there is no grounding metadata", () => {

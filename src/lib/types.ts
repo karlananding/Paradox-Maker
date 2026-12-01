@@ -7,12 +7,15 @@ export interface ParadoxCombination {
   partnerDomain: string;
   /** 2–3 sentences on why the collision is unexpected yet fertile. */
   rationale: string;
+  /** Always true: every card gets a visual. */
   hasVisualMetaphor: boolean;
   needsBackground: boolean;
-  /** Image prompt; empty string when hasVisualMetaphor is false. */
+  /** Concrete visual metaphor for the image generator. */
   imagePrompt: string;
-  /** Rank-based similarity percentile of the partner vs #Blank (0–100, higher = closer). */
+  /** Rank-based similarity percentile of the partner vs the idea (0–100, higher = closer). */
   similarityPercentile: number;
+  /** Google Search verification, done server-side before the card is selected. */
+  verification: VerifyResponse;
 }
 
 export interface ParadoxRequest {
@@ -25,6 +28,10 @@ export interface ParadoxResponse {
   creativity: number;
   tier: CreativityTier;
   combinations: ParadoxCombination[];
+  /** True when at least 2 of the returned cards are "No Direct Match". */
+  noveltyTargetMet: boolean;
+  /** How many candidates were generated and search-verified before selection. */
+  candidatesChecked: number;
 }
 
 export interface CreativityTier {

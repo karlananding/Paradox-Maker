@@ -89,19 +89,27 @@ Report in plain text, at most 5 short bullet points, what already exists and how
           },
           required: ["directMatch", "summary"],
         },
-        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        // gemini-4-hydrogen rejects MINIMAL (HTTP 400); LOW is its lowest supported level.
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
       },
     });
     const parsed = JSON.parse(res.text ?? "{}") as { directMatch?: boolean; summary?: string };
+    if (typeof parsed.directMatch !== "boolean") throw new Error("Step 2 returned no directMatch verdict");
     return {
       status: parsed.directMatch ? "similar" : "novel",
       summary: parsed.summary?.trim() || firstSentence(step1Text),
       sources,
     };
-  } catch {
-    // Step 2 is optional: fall back to Step 1 with a conservative verdict.
-    return { status: "similar", summary: firstSentence(step1Text), sources };
+  } catch (error) {
+    // Step 2 is optional: fall back to Step 1's own wording.
+    console.warn("Search verdict step failed:", error instanceof Error ? error.message : error);
+    return { status: fallbackVerdict(step1Text), summary: firstSentence(step1Text), sources };
   }
+}
+
+/** Verdict from Step 1's plain text: "novel" only if it explicitly reports no direct match. */
+export function fallbackVerdict(step1Text: string): "novel" | "similar" {
+  return /\bno direct (match|equivalent)\b/i.test(step1Text) ? "novel" : "similar";
 }
 
 function firstSentence(text: string): string {

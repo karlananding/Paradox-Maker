@@ -1,6 +1,6 @@
 # Paradox Maker
 
-Enter a technology, theory, or industry (`#Blank`). Paradox Maker skips the domains semantically closest to it, samples distant ones, and asks Gemini for five provocative but innovation-fertile combinations. Each card is then checked against live Google Search and, when the idea has a clear visual metaphor, illustrated with Nano Banana.
+Enter a technology, theory, industry, etc. (`#Your Idea`). Paradox Maker skips the domains semantically closest to it, samples distant ones, and asks Gemini for 7 provocative but innovation-fertile combinations. It checks each one against live Google Search and shows the best 3, at least 2 of them with no direct existing match. Every card is illustrated with Nano Banana.
 
 ## Stack
 
@@ -49,13 +49,13 @@ and open http://localhost:3000.
 
 The free tier is not enough for every feature:
 
-- **Embeddings.** The free tier allows 100 embedded texts per minute, so the 211-domain pool can't be embedded during a request. It ships precomputed in `src/data/domain-embeddings.json` (int8-quantized, about 220 KB), and each run embeds only `#Blank`. `npm run embed:domains` is throttled to stay under the limit.
+- **Embeddings.** The free tier allows 100 embedded texts per minute, so the 211-domain pool can't be embedded during a request. It ships precomputed in `src/data/domain-embeddings.json` (int8-quantized, about 220 KB), and each run embeds only your idea. `npm run embed:domains` is throttled to stay under the limit.
 - **Google Search grounding** and **Nano Banana image generation** return HTTP 429 on free-tier keys (quota 0). Cards then show "Search unavailable" or "Visual unavailable", and the ideas still render. Enable billing on the key's Google Cloud project to turn these on.
 - `gemini-4-hydrogen` sometimes returns HTTP 503 (high demand). The client retries once, then the UI asks you to try again. It does not wait out the SDK's default 60-second backoff.
 
 ## How it works
 
-1. **Semantic exclusion** (`src/lib/paradox-engine.ts`). The curated pool (`src/lib/domain-pool.ts`, 200+ domains) is loaded from precomputed embeddings in `src/data/domain-embeddings.json`; each run embeds only `#Blank` (plus any domain missing from that file). Domains are ranked by cosine similarity. The closest 10% are always excluded.
+1. **Semantic exclusion** (`src/lib/paradox-engine.ts`). The curated pool (`src/lib/domain-pool.ts`, 200+ domains) is loaded from precomputed embeddings in `src/data/domain-embeddings.json`; each run embeds only your idea (plus any domain missing from that file). Domains are ranked by cosine similarity. The closest 10% are always excluded.
 2. **Creativity slider** (`src/lib/creativity.ts`). Maps 0–100 to a similarity-percentile band, interpolated linearly between:
 
    | Slider | Excludes | Samples from |
@@ -64,10 +64,11 @@ The free tier is not enough for every feature:
    | 50 | top 40% | 30–60th percentile |
    | 100 | top 70% | 0–30th percentile |
 
-   15–20 domains are drawn at random from the band. `gemini-4-hydrogen` picks the best five using a JSON schema, and the output is validated (exactly five, distinct, partners from the sample) with one retry.
-3. **Progressive enrichment**. `/api/paradox` returns the five ideas first. The browser then calls `/api/verify-search` and, if `hasVisualMetaphor` is true, `/api/generate-image` for every card at once (`Promise.allSettled`). Each route stays well under Vercel's 60-second limit.
-4. **Search verification** (`src/lib/search-verifier.ts`). Step 1 runs Google Search grounding in plain-text mode. Step 2 classifies that text into a verdict without tools. Source links come only from the grounding metadata, never from model text. Rate limits and empty results degrade to a "Search unavailable" or "Novel" badge.
-5. **Images** (`src/lib/image-generator.ts`). Image-only output (`responseModalities: ["IMAGE"]`), `imageSize: "1K"`, `aspectRatio: "1:1"`. Unless `needsBackground` is true, the prompt forces an isolated subject on a white background.
+   15–20 domains are drawn at random from the band. `gemini-4-hydrogen` proposes 7 candidates, ranked best first, using a JSON schema. It is told to favor unbuilt pairings over established fields, and to give every candidate a concrete visual metaphor. The output is validated (exactly 7, distinct, partners from the sample, image prompt present) with one retry.
+3. **Novelty selection** (`/api/paradox`). All 7 candidates are search-verified at the same time, each with a 20-second budget. `selectFinalCombinations` keeps 3 cards: at least 2 are "No Direct Match" whenever the search allows it, and at most 1 is "Similar Concepts Found". Unverified candidates (search unavailable) are preferred over similar ones. The response includes `noveltyTargetMet`, so the UI can say when search could not confirm enough novel candidates.
+4. **Images**. The browser requests an image for every one of the 3 cards at once (`/api/generate-image`, `Promise.allSettled`). Network errors and 5xx responses are retried once in the browser.
+5. **Search verification** (`src/lib/search-verifier.ts`). Step 1 runs Google Search grounding in plain-text mode. Step 2 classifies that text into a verdict without tools. Source links come only from the grounding metadata, never from model text. Rate limits and empty results degrade to a "Search unavailable" or "Novel" badge. `/api/verify-search` exposes the same check on its own.
+6. **Image generation** (`src/lib/image-generator.ts`). Image-only output (`responseModalities: ["IMAGE"]`), `imageSize: "1K"`, `aspectRatio: "1:1"`. Unless `needsBackground` is true, the prompt forces an isolated subject on a white background. Transient errors are retried once, then the fallback model is tried. If no image can be made, the card shows a typographic "Idea × Domain" panel instead of an empty slot.
 
 No request passes `temperature`, `topP`, or `topK`.
 

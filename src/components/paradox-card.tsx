@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleCheck, ExternalLink, ImageOff, Loader2, Search, SearchX, Sparkles } from "lucide-react";
+import { CircleCheck, ExternalLink, Search, SearchX, Sparkles } from "lucide-react";
 import type { ParadoxCombination, VerifyResponse } from "@/lib/types";
 
 export type AsyncState<T> =
@@ -13,17 +13,16 @@ interface Props {
   index: number;
   blank: string;
   combo: ParadoxCombination;
-  verify: AsyncState<VerifyResponse>;
   image: AsyncState<string>;
 }
 
-export function ParadoxCard({ index, blank, combo, verify, image }: Props) {
+export function ParadoxCard({ index, blank, combo, image }: Props) {
   return (
     <article
       data-testid="paradox-card"
       className="flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-[0_1px_0_rgba(0,0,0,0.03)]"
     >
-      {combo.hasVisualMetaphor && <ImageSlot image={image} alt={combo.imagePrompt} />}
+      <ImageSlot image={image} alt={combo.imagePrompt} left={blank} right={combo.partnerDomain} />
 
       <div className="flex flex-1 flex-col gap-4 p-6">
         <header className="flex flex-col gap-2">
@@ -41,23 +40,45 @@ export function ParadoxCard({ index, blank, combo, verify, image }: Props) {
 
         <p className="text-[15px] leading-relaxed text-stone-700">{combo.rationale}</p>
 
-        <VerifyBlock verify={verify} />
+        <VerifyBlock verify={combo.verification} />
       </div>
     </article>
   );
 }
 
-function ImageSlot({ image, alt }: { image: AsyncState<string>; alt: string }) {
+/**
+ * Every card has a visual. While the image loads it shows a skeleton; if
+ * generation fails, a typographic composition fills the slot instead of a blank.
+ */
+function ImageSlot({
+  image,
+  alt,
+  left,
+  right,
+}: {
+  image: AsyncState<string>;
+  alt: string;
+  left: string;
+  right: string;
+}) {
   return (
-    <div className="relative aspect-square w-full border-b border-stone-100 bg-white">
+    <div data-testid="image-slot" className="relative aspect-square w-full border-b border-stone-100 bg-white">
       {image.state === "done" ? (
         // Data URL from the API; next/image adds nothing for inline base64.
         // eslint-disable-next-line @next/next/no-img-element
         <img src={image.value} alt={alt} className="h-full w-full object-cover" />
       ) : image.state === "error" ? (
-        <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-stone-400">
-          <ImageOff className="size-5" aria-hidden />
-          Visual unavailable
+        <div
+          data-testid="image-fallback"
+          title={`Visual unavailable: ${image.message}`}
+          className="flex h-full flex-col items-center justify-center gap-3 bg-stone-50 px-8 text-center"
+        >
+          <span className="font-serif text-3xl leading-tight text-stone-800">{left}</span>
+          <span className="text-2xl text-stone-300" aria-hidden>
+            ×
+          </span>
+          <span className="font-serif text-3xl leading-tight text-stone-800">{right}</span>
+          <span className="mt-2 text-[11px] uppercase tracking-[0.14em] text-stone-400">Visual unavailable</span>
         </div>
       ) : (
         <div className="flex h-full animate-pulse flex-col items-center justify-center gap-2 bg-stone-50 text-xs text-stone-400">
@@ -69,28 +90,19 @@ function ImageSlot({ image, alt }: { image: AsyncState<string>; alt: string }) {
   );
 }
 
-function VerifyBlock({ verify }: { verify: AsyncState<VerifyResponse> }) {
-  if (verify.state === "idle" || verify.state === "loading") {
+function VerifyBlock({ verify }: { verify: VerifyResponse }) {
+  if (verify.status === "unavailable") {
     return (
-      <div className="mt-auto flex items-center gap-2 text-xs text-stone-400">
-        <Loader2 className="size-3.5 animate-spin" aria-hidden />
-        Checking Google Search for existing work…
-      </div>
-    );
-  }
-  if (verify.state === "error" || verify.value.status === "unavailable") {
-    const msg = verify.state === "error" ? verify.message : verify.value.summary;
-    return (
-      <div className="mt-auto flex flex-col gap-1">
+      <div className="mt-auto flex flex-col gap-1 border-t border-stone-100 pt-4">
         <Badge tone="muted" icon={<Search className="size-3.5" aria-hidden />}>
           Search unavailable
         </Badge>
-        <p className="text-xs text-stone-400">{msg}</p>
+        <p className="text-xs text-stone-400">{verify.summary}</p>
       </div>
     );
   }
 
-  const { status, summary, sources } = verify.value;
+  const { status, summary, sources } = verify;
   return (
     <div className="mt-auto flex flex-col gap-2 border-t border-stone-100 pt-4">
       {status === "novel" ? (
