@@ -42,10 +42,10 @@ export function SiteHeader() {
 
   return (
     <header className="border-b border-stone-200/70">
-      <nav className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-6 py-3 text-sm">
+      <nav className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-6 py-1.5 text-sm">
         <a
           href="https://gunukim.com"
-          className="inline-flex items-center gap-1.5 text-stone-500 transition-colors hover:text-stone-900"
+          className="inline-flex min-h-11 items-center gap-1.5 text-stone-500 transition-colors hover:text-stone-900"
         >
           <ArrowLeft className="size-3.5" aria-hidden />
           gunukim.com
@@ -53,10 +53,13 @@ export function SiteHeader() {
         <button
           type="button"
           onClick={() => dialog.current?.showModal()}
-          className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-600 transition-colors hover:border-stone-900 hover:text-stone-900"
+          className="group inline-flex min-h-11 items-center"
         >
-          <Info className="size-3.5" aria-hidden />
-          How It Works
+          {/* Visible pill unchanged; the button around it is the 44px tap target. */}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 px-3 py-1.5 text-xs font-medium text-stone-600 transition-colors group-hover:border-stone-900 group-hover:text-stone-900 group-focus-visible:border-stone-900">
+            <Info className="size-3.5" aria-hidden />
+            How It Works
+          </span>
         </button>
       </nav>
 

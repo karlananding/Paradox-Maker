@@ -1,6 +1,6 @@
-import { errorResponse, readJson, str } from "@/lib/api-errors";
-import { looksLikePromptInjection } from "@/lib/input-guard";
-import { enrichmentLimiter, rateLimitResponse } from "@/lib/rate-limit";
+import { errorResponse, readJson } from "@/lib/api-errors";
+import { enrichmentLimiter, globalCapResponse, globalSearchLimiter, rateLimitResponse } from "@/lib/rate-limit";
+import { requireCard, searchTokenUses } from "@/lib/run-token";
 import { verifyCombination } from "@/lib/search-verifier";
 
 // Node.js runtime: the only runtime with Cache Components on (a `runtime` export is rejected at build).
@@ -10,20 +10,23 @@ export async function POST(request: Request) {
   const limited = rateLimitResponse(enrichmentLimiter, request, "verify");
   if (limited) return limited;
 
+  // Only cards signed by /api/paradox; every search field comes from the signed payload.
   const body = await readJson(request);
-  const title = str(body?.title, 200);
-  const blank = str(body?.blank, 80);
-  const partnerDomain = str(body?.partnerDomain, 120);
-  const rationale = str(body?.rationale, 1500);
-  if (!title || !blank || !partnerDomain || !rationale) {
-    return Response.json({ error: "title, blank, partnerDomain and rationale are required." }, { status: 400 });
-  }
-  if ([title, blank, partnerDomain, rationale].some((t) => looksLikePromptInjection(t))) {
-    return Response.json({ error: "Request rejected." }, { status: 400 });
-  }
+  const card = requireCard(body?.token, searchTokenUses);
+  if (card instanceof Response) return card;
+
+  const capped = globalCapResponse(globalSearchLimiter, "Search checks have reached today's limit. Please try again tomorrow.");
+  if (capped) return capped;
 
   try {
-    return Response.json(await verifyCombination({ title, blank, partnerDomain, rationale }));
+    return Response.json(
+      await verifyCombination({
+        title: card.title,
+        blank: card.blank,
+        partnerDomain: card.partnerDomain,
+        rationale: card.rationale,
+      }),
+    );
   } catch (error) {
     return errorResponse(error, "Search verification failed.");
   }

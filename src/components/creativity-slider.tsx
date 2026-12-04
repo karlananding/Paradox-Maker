@@ -30,7 +30,7 @@ export function CreativitySlider({ value, onChange, disabled }: Props) {
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
         aria-valuetext={`${value}: ${tier.label}, excludes top ${tier.excludeTopPercent}% closest domains`}
-        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-stone-200 accent-stone-900 disabled:cursor-not-allowed"
+        className="range-thin -my-[19px] w-full"
       />
       <div className="flex justify-between text-[11px] text-stone-400">
         <span>Paradoxical</span>

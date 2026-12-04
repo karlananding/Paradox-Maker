@@ -1,9 +1,11 @@
 import { MissingApiKeyError, isOverloadedError, isRateLimitError } from "./gemini";
+import { MissingRunTokenSecretError } from "./run-token";
 
 /** Map a server error to a JSON response without leaking internals. */
 export function errorResponse(error: unknown, fallback: string): Response {
-  if (error instanceof MissingApiKeyError) {
-    return Response.json({ error: error.message }, { status: 500 });
+  if (error instanceof MissingApiKeyError || error instanceof MissingRunTokenSecretError) {
+    console.error(error.message);
+    return Response.json({ error: "The server is not configured yet. Please try again later." }, { status: 500 });
   }
   if (isRateLimitError(error)) {
     console.warn(`${fallback} (rate limited)`, error instanceof Error ? error.message : error);

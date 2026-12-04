@@ -75,6 +75,11 @@ export const globalGenerationLimiter = new RateLimiter({ perMinute: Number.POSIT
  * run (30/day × 3 = 90) with headroom, but stop direct bulk use of the endpoints.
  */
 export const enrichmentLimiter = new RateLimiter({ perMinute: 20, perDay: 120 });
+/** App-wide daily caps for the enrichment routes: 150 runs × 3 cards. */
+export const GLOBAL_DAILY_IMAGES = 450;
+export const GLOBAL_DAILY_SEARCHES = 450;
+export const globalImageLimiter = new RateLimiter({ perMinute: Number.POSITIVE_INFINITY, perDay: GLOBAL_DAILY_IMAGES });
+export const globalSearchLimiter = new RateLimiter({ perMinute: Number.POSITIVE_INFINITY, perDay: GLOBAL_DAILY_SEARCHES });
 
 /** A polite 429 response, or null when the request may proceed. */
 export function rateLimitResponse(limiter: RateLimiter, request: Request, scope: string): Response | null {
@@ -91,11 +96,14 @@ export function rateLimitResponse(limiter: RateLimiter, request: Request, scope:
 }
 
 /** A 429 once the app-wide daily cap is reached, or null when there is capacity left. */
-export function globalCapResponse(limiter: RateLimiter = globalGenerationLimiter): Response | null {
+export function globalCapResponse(
+  limiter: RateLimiter = globalGenerationLimiter,
+  message = "Paradox Maker has reached its daily capacity. Thanks for your interest! Please try again tomorrow.",
+): Response | null {
   const result = limiter.check("global");
   if (result.allowed) return null;
   return Response.json(
-    { error: "Paradox Maker has reached its daily capacity. Thanks for your interest! Please try again tomorrow." },
+    { error: message },
     { status: 429, headers: { "Retry-After": String(result.retryAfterSeconds) } },
   );
 }

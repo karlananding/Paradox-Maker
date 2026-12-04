@@ -14,3 +14,53 @@ body {
   color: #1c1917;
   font-family: var(--font-sans);
 }
+
+/*
+ * Creativity slider: a 44px-tall touch target that still draws the original thin
+ * 6px stone track with a dark round thumb.
+ */
+.range-thin {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 2.75rem;
+  background: transparent;
+  cursor: pointer;
+}
+.range-thin:disabled {
+  cursor: not-allowed;
+}
+.range-thin::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: #e7e5e4; /* stone-200 */
+}
+.range-thin::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: #e7e5e4;
+}
+.range-thin::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -5px; /* centre on the 6px track */
+  border-radius: 9999px;
+  background: #1c1917; /* stone-900 */
+}
+.range-thin::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 9999px;
+  background: #1c1917;
+}
+.range-thin:focus-visible {
+  outline: none;
+}
+.range-thin:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px #faf9f7, 0 0 0 5px #1c1917;
+}
+.range-thin:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 3px #faf9f7, 0 0 0 5px #1c1917;
+}

@@ -121,6 +121,14 @@ export default function TermsPage() {
             Jersey.
           </p>
         </Section>
+
+        <Section n={9} title="Data and Privacy">
+          <p>
+            Paradox Maker does not store your inputs or results in a database, and has no user accounts. Each request
+            is sent to Google&rsquo;s Gemini API to generate results, and is processed under Google&rsquo;s API terms.
+            Operational error logs may briefly include technical error details but not your inputs.
+          </p>
+        </Section>
       </article>
     </main>
   );

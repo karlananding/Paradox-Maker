@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowRight, Loader2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import { MAX_IDEA_LENGTH } from "@/lib/input-guard";
 import type { ImageResponse, Paradox, ParadoxResponse, VerifyResponse } from "@/lib/types";
 import { CreativitySlider } from "./creativity-slider";
@@ -33,7 +33,8 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 /** One client-side retry for network failures and 5xx responses (not 4xx such as quota limits). */
 async function fetchImage(paradox: Paradox): Promise<string> {
-  const body = { imagePrompt: paradox.imagePrompt, needsBackground: paradox.needsBackground };
+  // The server reads the prompt from the signed token, not from the request.
+  const body = { token: paradox.token };
   try {
     return (await postJson<ImageResponse>("/api/generate-image", body)).image;
   } catch (error) {
@@ -44,7 +45,22 @@ async function fetchImage(paradox: Paradox): Promise<string> {
   }
 }
 
-type CardExtras = { image: AsyncState<string>; search: AsyncState<VerifyResponse> };
+const WIDE_QUERY = "(min-width: 640px)";
+
+/** True at Tailwind's `sm` breakpoint and up. Server render and first paint assume narrow. */
+function useIsWide(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const mq = window.matchMedia(WIDE_QUERY);
+      mq.addEventListener("change", onChange);
+      return () => mq.removeEventListener("change", onChange);
+    },
+    () => window.matchMedia(WIDE_QUERY).matches,
+    () => false,
+  );
+}
+
+type CardExtras ={ image: AsyncState<string>; search: AsyncState<VerifyResponse> };
 
 export function ParadoxMaker() {
   const [idea, setIdea] = useState("");
@@ -54,6 +70,8 @@ export function ParadoxMaker() {
   const [result, setResult] = useState<ParadoxResponse | null>(null);
   const [extras, setExtras] = useState<Record<string, CardExtras>>({});
   const runId = useRef(0);
+  const inFlight = useRef(false);
+  const wide = useIsWide();
 
   const patch = (run: number, id: string, update: Partial<CardExtras>) => {
     if (run !== runId.current) return; // ignore results from an older run
@@ -61,18 +79,13 @@ export function ParadoxMaker() {
   };
 
   /** Image and Google Search lookup run concurrently for each card. */
-  const enrich = (run: number, seed: string, p: Paradox) =>
+  const enrich = (run: number, p: Paradox) =>
     Promise.allSettled([
       fetchImage(p).then(
         (value) => patch(run, p.id, { image: { state: "done", value } }),
         (err: Error) => patch(run, p.id, { image: { state: "error", message: err.message } }),
       ),
-      postJson<VerifyResponse>("/api/verify-search", {
-        title: p.title,
-        blank: seed,
-        partnerDomain: p.partnerDomain,
-        rationale: `${p.paradox_statement} ${p.explanation}`,
-      }).then(
+      postJson<VerifyResponse>("/api/verify-search", { token: p.token }).then(
         (value) => patch(run, p.id, { search: { state: "done", value } }),
         (err: Error) => patch(run, p.id, { search: { state: "error", message: err.message } }),
       ),
@@ -81,7 +94,9 @@ export function ParadoxMaker() {
   const run = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const seed = idea.trim();
-    if (!seed || loading) return;
+    // A ref, not state: two clicks before the next render must not both start a run.
+    if (!seed || inFlight.current) return;
+    inFlight.current = true;
     const current = ++runId.current;
     setLoading(true);
     setError(null);
@@ -99,11 +114,13 @@ export function ParadoxMaker() {
       );
       setLoading(false);
       // Paradoxes are on screen; images and search evidence load per card.
-      void Promise.allSettled(data.paradoxes.map((p) => enrich(current, data.blank, p)));
+      void Promise.allSettled(data.paradoxes.map((p) => enrich(current, p)));
     } catch (err) {
       if (current !== runId.current) return;
       setError((err as Error).message);
       setLoading(false);
+    } finally {
+      inFlight.current = false;
     }
   };
 
@@ -136,20 +153,23 @@ export function ParadoxMaker() {
             id="idea"
             value={idea}
             onChange={(e) => setIdea(e.target.value)}
-            placeholder="#Your Idea — e.g. Computing, Butterfly Effect, Stoicism…"
+            placeholder={wide ? "#Your Idea — e.g. Computing, Butterfly Effect, Stoicism…" : "#Your Idea"}
             maxLength={MAX_IDEA_LENGTH}
             autoComplete="off"
             className="w-full border-b-2 border-stone-200 bg-transparent pb-2 font-serif text-3xl text-stone-900 outline-none transition-colors placeholder:text-stone-300 focus:border-stone-900 sm:text-4xl"
           />
-          <div className="flex flex-wrap gap-2 pt-1">
+          <div className="-my-1.5 flex flex-wrap gap-x-2">
             {SUGGESTIONS.map((s) => (
               <button
                 key={s}
                 type="button"
                 onClick={() => setIdea(s)}
-                className="rounded-full border border-stone-200 px-3 py-1 text-xs text-stone-500 transition-colors hover:border-stone-900 hover:text-stone-900"
+                className="group inline-flex min-h-11 items-center"
               >
-                {s}
+                {/* The visible pill stays small; the button around it is the 44px tap target. */}
+                <span className="rounded-full border border-stone-200 px-3 py-1 text-xs text-stone-500 transition-colors group-hover:border-stone-900 group-hover:text-stone-900 group-focus-visible:border-stone-900">
+                  {s}
+                </span>
               </button>
             ))}
           </div>

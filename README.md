@@ -20,10 +20,17 @@ npm install
 Copy-Item .env.example .env.local
 ```
 
-Put your key from [Google AI Studio](https://aistudio.google.com/apikey) in `.env.local`:
+Put your key from [Google AI Studio](https://aistudio.google.com/apikey) and a random signing secret in `.env.local`:
 
 ```
 GEMINI_API_KEY=your-key
+RUN_TOKEN_SECRET=long-random-string
+```
+
+Generate the secret with:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 ```
 
 Then run:
@@ -91,8 +98,11 @@ No request passes `temperature`, `topP`, or `topK`.
   | `/api/generate-image`, `/api/verify-search` (each) | 20 per IP | 120 per IP |
 
   One run makes 3 image and 3 search requests, so a normal run never reaches the image or search limits. The 150-per-day total for `/api/paradox` caps billing across all visitors. The idea is limited to 80 characters in both the input field and the API. Over a limit, the API returns HTTP 429 with a `Retry-After` header and a friendly message. Counters live in memory, so on Vercel each warm instance counts separately. For a strict global limit, back the `RateLimiter` with a shared store such as Upstash Redis.
-- **Prompt guardrails.** The system prompts live only in `server-only` modules (`paradox-engine.ts`, `search-verifier.ts`, `image-generator.ts`, `gemini.ts`), so importing them into client code fails the build. The idea field accepts letters, digits, spaces, and light punctuation, and obvious injection or prompt-extraction phrases are refused ([`src/lib/input-guard.ts`](src/lib/input-guard.ts)). The model also receives the idea inside `<idea>` tags and is told to treat it as data and never reveal its instructions.
+- **Prompt guardrails.** The system prompts live only in `server-only` modules (`paradox-engine.ts`, `search-verifier.ts`, `image-generator.ts`, `gemini.ts`), so importing them into client code fails the build. The idea field accepts letters, digits, spaces, and light punctuation, and obvious injection or prompt-extraction phrases are refused ([`src/lib/input-guard.ts`](src/lib/input-guard.ts)). The model also receives the idea inside `<idea>` tags and is told to treat it as data and never reveal its instructions. The search prompts wrap every field in `<concept>` and `<findings>` tags with angle brackets stripped.
+- **Signed card tokens** ([`src/lib/run-token.ts`](src/lib/run-token.ts)). `/api/paradox` signs each card's image prompt and search fields with HMAC-SHA256 (`RUN_TOKEN_SECRET`, 10-minute expiry). `/api/generate-image` and `/api/verify-search` accept only a valid token, use the signed fields instead of anything the client sends, and allow each token twice (one try plus one retry). Both routes also have app-wide caps of 450 per day. So they can't be used directly as a general image generator or search proxy.
+- **Output limits.** `maxOutputTokens` is 4096 for generation, 1024 for search step 1, and 256 for the verdict step.
+- **Security headers** (`next.config.ts`). CSP (the "Without Nonces" variant, which keeps pages static), HSTS, `X-Frame-Options: DENY`, `nosniff`, Referrer-Policy and Permissions-Policy. `X-Powered-By` is off.
 
 ## Deploying to Vercel
 
-Import the repository and set `GEMINI_API_KEY` under **Project → Settings → Environment Variables**. AI routes export `maxDuration = 60` and run on the Node.js runtime. With Cache Components enabled, Node.js is the only runtime, and Next.js rejects an explicit `runtime` export.
+Import the repository and set `GEMINI_API_KEY` and `RUN_TOKEN_SECRET` under **Project → Settings → Environment Variables**. Without `RUN_TOKEN_SECRET`, every run fails with "The server is not configured yet." AI routes export `maxDuration = 60` and run on the Node.js runtime. With Cache Components enabled, Node.js is the only runtime, and Next.js rejects an explicit `runtime` export.

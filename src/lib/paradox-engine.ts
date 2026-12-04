@@ -415,6 +415,7 @@ async function requestParadoxes(
       responseMimeType: "application/json",
       responseJsonSchema: RESPONSE_SCHEMA,
       thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      maxOutputTokens: 4096,
     },
   });
   const text = res.text;

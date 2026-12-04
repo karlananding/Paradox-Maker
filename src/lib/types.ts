@@ -21,6 +21,8 @@ export interface Paradox {
   imagePrompt: string;
   /** Rank-based similarity percentile of the partner vs the idea (0–100, higher = closer). */
   similarityPercentile: number;
+  /** Signed card token; required by /api/generate-image and /api/verify-search. Set by /api/paradox. */
+  token?: string;
 }
 
 export interface ParadoxRequest {

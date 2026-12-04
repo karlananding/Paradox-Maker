@@ -2,6 +2,7 @@ import { errorResponse, readJson } from "@/lib/api-errors";
 import { MAX_IDEA_LENGTH, validateIdea } from "@/lib/input-guard";
 import { clampCreativity, generateParadoxes } from "@/lib/paradox-engine";
 import { generationLimiter, globalCapResponse, rateLimitResponse } from "@/lib/rate-limit";
+import { assertRunTokenSecret, signCard } from "@/lib/run-token";
 import type { ParadoxResponse } from "@/lib/types";
 
 // Node.js runtime: the only runtime with Cache Components on (a `runtime` export is rejected at build).
@@ -33,8 +34,21 @@ export async function POST(request: Request) {
   if (capped) return capped;
 
   try {
+    assertRunTokenSecret(); // fail before any paid model call
     const { tier, paradoxes } = await generateParadoxes(blank, creativity);
-    const payload: ParadoxResponse = { blank, creativity, tier, paradoxes };
+    // Each card carries a signed token; the image and search routes accept only these.
+    const signed = paradoxes.map((p) => ({
+      ...p,
+      token: signCard({
+        imagePrompt: p.imagePrompt,
+        title: p.title,
+        partnerDomain: p.partnerDomain,
+        blank,
+        rationale: `${p.paradox_statement} ${p.explanation}`,
+        needsBackground: p.needsBackground,
+      }),
+    }));
+    const payload: ParadoxResponse = { blank, creativity, tier, paradoxes: signed };
     return Response.json(payload);
   } catch (error) {
     return errorResponse(error, "Could not generate paradox combinations.");
